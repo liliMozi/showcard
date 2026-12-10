@@ -110,38 +110,50 @@ func (c *Client) EnsureRunning() (string, server.DaemonInfo, error) {
 }
 
 // DoJSON sends a JSON HTTP request to the live daemon and decodes the response map.
+// If the daemon hands off (e.g. headless ctl serve replaced by GUI app), it reconnects and retries once.
 func (c *Client) DoJSON(method, path string, reqBody any) (int, map[string]any, error) {
-	base, _, err := c.EnsureRunning()
-	if err != nil {
-		return 0, nil, err
-	}
-	var bodyReader io.Reader
+	var payloadBytes []byte
 	if reqBody != nil {
-		b, err := json.Marshal(reqBody)
+		var err error
+		payloadBytes, err = json.Marshal(reqBody)
 		if err != nil {
 			return 0, nil, err
 		}
-		bodyReader = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, base+path, bodyReader)
-	if err != nil {
-		return 0, nil, err
+
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		base, _, err := c.EnsureRunning()
+		if err != nil {
+			return 0, nil, err
+		}
+		var bodyReader io.Reader
+		if payloadBytes != nil {
+			bodyReader = bytes.NewReader(payloadBytes)
+		}
+		req, err := http.NewRequest(method, base+path, bodyReader)
+		if err != nil {
+			return 0, nil, err
+		}
+		if payloadBytes != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := c.httpCli.Do(req)
+		if err != nil {
+			lastErr = err
+			time.Sleep(120 * time.Millisecond)
+			continue
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+		if err != nil {
+			return resp.StatusCode, nil, err
+		}
+		out := map[string]any{}
+		if len(raw) > 0 {
+			_ = json.Unmarshal(raw, &out)
+		}
+		return resp.StatusCode, out, nil
 	}
-	if reqBody != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := c.httpCli.Do(req)
-	if err != nil {
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil {
-		return resp.StatusCode, nil, err
-	}
-	out := map[string]any{}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &out)
-	}
-	return resp.StatusCode, out, nil
+	return 0, nil, lastErr
 }

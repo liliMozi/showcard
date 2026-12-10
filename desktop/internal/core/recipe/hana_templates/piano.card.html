@@ -104,25 +104,15 @@ function showError() {
   return { language: language || LEGACY, explicit: supplied, invalid: invalid, t: t, showError: showError };
 })();
   if (ui.invalid) { ui.showError(); return; }
-  // Equal temperament, measured from the A above middle C. Twenty-five written
-  // frequencies would be twenty-five chances to mistype one, and the formula is
-  // shorter than the table it replaces.
   var A4_HZ = 440;
   var A4_MIDI = 69;
-  // The voice: a triangle wave, which has the thin upper harmonics a struck
-  // string has without the buzz of a saw. The peak is low because this card is
-  // played next to a conversation rather than into a room.
   var WAVE = 'triangle';
-  var ATTACK_S = 0.008;
-  var DECAY_S = 1.2;
-  var RELEASE_S = 0.18;
-  // iOS applies the WebView media level after this gain. 0.12 became barely
-  // audible on a normal phone volume; this is still comfortably below unity
-  // while leaving enough headroom for a small chord.
-  var PEAK = 0.32;
-  // An exponential fade cannot arrive at silence itself, so it ends just above
-  // it and the note is stopped there.
+  var ATTACK_S = 0.0045;
+  var DECAY_S = 3.4;
+  var RELEASE_S = 0.2;
+  var PEAK = 0.165;
   var FLOOR = 0.0001;
+  var UNISON_RATIO = Math.pow(2, 1.35 / 1200);
   var TYPED_KEYS = {
     'z': 60, 's': 61, 'x': 62, 'd': 63, 'c': 64,
     'v': 65, 'g': 66, 'b': 67, 'h': 68, 'n': 69,
@@ -136,6 +126,9 @@ function showError() {
   var keyNodes = keyboard.querySelectorAll('.piano-key');
   var nodeByMidi = {};
   var audio = null;
+  var masterBus = null;
+  var hammerBuffer = null;
+  var waveCache = {};
   var trackAvailable = false;
   if (window.card && typeof window.card.capabilities === 'function') {
     window.card.capabilities().then(function (envelope) {
@@ -146,14 +139,10 @@ function showError() {
       trackAvailable = status === 'available' || status === 'local_fallback';
     }, function () {});
   }
-  // The note sounding for a key, by that key. Absent means silent.
   var voices = {};
-  // How many things are holding one key down.
   var holders = {};
-  // Which notes each pointer is sounding, and whether that pointer is still down.
   var pointerNotes = {};
   var pointerDown = {};
-  // Which notes the computer keyboard is holding.
   var typedNotes = {};
   function frequencyOf(midi) {
     return A4_HZ * Math.pow(2, (midi - A4_MIDI) / 12);
@@ -161,10 +150,6 @@ function showError() {
   function midiOf(node) {
     return Number(node.getAttribute('data-midi'));
   }
-  // A browser only lets a page start making sound from inside a real press, so
-  // the audio is built in the press handler and kept for the rest of the
-  // sitting. Built any earlier it would be born suspended and the first note
-  // would be the one nobody hears.
   function ensureAudio() {
     var Ctor = window.AudioContext || window.webkitAudioContext;
     if (typeof Ctor !== 'function') return;
@@ -173,36 +158,159 @@ function showError() {
     var pending = audio.resume();
     if (pending && typeof pending.catch === 'function') pending.catch(function () {});
   }
+  function ensureMasterBus() {
+    if (!audio) return null;
+    if (masterBus) return masterBus;
+    var bus = audio.createGain();
+    bus.gain.value = 0.82;
+    if (typeof audio.createDynamicsCompressor === 'function') {
+      var comp = audio.createDynamicsCompressor();
+      if (comp.threshold) comp.threshold.value = -14;
+      if (comp.knee) comp.knee.value = 12;
+      if (comp.ratio) comp.ratio.value = 3.5;
+      if (comp.attack) comp.attack.value = 0.003;
+      if (comp.release) comp.release.value = 0.18;
+      bus.connect(comp);
+      comp.connect(audio.destination);
+    } else {
+      bus.connect(audio.destination);
+    }
+    masterBus = bus;
+    return masterBus;
+  }
+  function ensureHammerBuffer() {
+    if (!audio || hammerBuffer) return hammerBuffer;
+    if (typeof audio.createBuffer !== 'function') return null;
+    var sr = audio.sampleRate || 44100;
+    var len = Math.max(256, Math.round(sr * 0.042));
+    var buf = audio.createBuffer(1, len, sr);
+    var data = buf && typeof buf.getChannelData === 'function' ? buf.getChannelData(0) : null;
+    if (data) {
+      var seed = 0x51a0c3;
+      for (var sampleIdx = 0; sampleIdx < len; sampleIdx += 1) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        var white = (seed / 2147483648) - 1;
+        data[sampleIdx] = white * Math.exp(-sampleIdx / (len * 0.22));
+      }
+    }
+    hammerBuffer = buf;
+    return hammerBuffer;
+  }
+  function waveForMidi(midi) {
+    if (!audio || typeof audio.createPeriodicWave !== 'function') return null;
+    if (waveCache[midi]) return waveCache[midi];
+    var real = new Float32Array(13);
+    var imag = new Float32Array(13);
+    var rolloff = 0.045 + Math.max(0, midi - 58) * 0.0095;
+    for (var harmonic = 1; harmonic <= 12; harmonic += 1) {
+      var strike = 0.72 + 0.28 * Math.abs(Math.sin((harmonic * Math.PI) / 7.5));
+      imag[harmonic] = Math.pow(harmonic, -1.18) * Math.exp(-harmonic * rolloff) * strike;
+    }
+    waveCache[midi] = audio.createPeriodicWave(real, imag);
+    return waveCache[midi];
+  }
   function startVoice(midi) {
     if (!audio || voices[midi]) return;
     var at = audio.currentTime;
-    var osc = audio.createOscillator();
+    var baseFreq = frequencyOf(midi);
+    var stretch = Math.pow(2, ((midi - A4_MIDI) * 0.0016) / 12);
+    var f0 = baseFreq * stretch;
+    var decaySec = Math.max(1.9, DECAY_S - Math.max(0, midi - 60) * 0.045);
+    var peakGain = Math.max(0.11, PEAK - Math.max(0, midi - 60) * 0.0015);
+    var dest = ensureMasterBus() || audio.destination;
     var level = audio.createGain();
-    osc.type = WAVE;
-    osc.frequency.value = frequencyOf(midi);
     level.gain.setValueAtTime(FLOOR, at);
-    level.gain.exponentialRampToValueAtTime(PEAK, at + ATTACK_S);
-    level.gain.exponentialRampToValueAtTime(FLOOR, at + ATTACK_S + DECAY_S);
-    osc.connect(level);
-    level.connect(audio.destination);
-    osc.start(at);
-    // The note ends when it has fallen away, held or not.
-    osc.stop(at + ATTACK_S + DECAY_S + 0.05);
-    voices[midi] = { osc: osc, level: level };
+    if (typeof level.gain.linearRampToValueAtTime === 'function') {
+      level.gain.linearRampToValueAtTime(peakGain, at + ATTACK_S);
+    } else {
+      level.gain.exponentialRampToValueAtTime(peakGain, at + ATTACK_S);
+    }
+    level.gain.exponentialRampToValueAtTime(peakGain * 0.48, at + 0.16);
+    level.gain.exponentialRampToValueAtTime(FLOOR, at + ATTACK_S + decaySec);
+    if (typeof audio.createStereoPanner === 'function') {
+      var panner = audio.createStereoPanner();
+      if (panner.pan) panner.pan.value = (((midi - 60) / 24) - 0.5) * 0.42;
+      level.connect(panner);
+      panner.connect(dest);
+    } else {
+      level.connect(dest);
+    }
+    var stringOut = level;
+    if (typeof audio.createBiquadFilter === 'function') {
+      var tone = audio.createBiquadFilter();
+      tone.type = 'lowpass';
+      if (tone.Q) tone.Q.value = 0.8;
+      var brightHz = Math.min(10500, f0 * 9.2);
+      var warmHz = Math.min(4600, Math.max(440, f0 * 2.45));
+      tone.frequency.setValueAtTime(brightHz, at);
+      tone.frequency.exponentialRampToValueAtTime(warmHz, at + 0.38);
+      tone.connect(level);
+      stringOut = tone;
+    }
+    var wave = waveForMidi(midi);
+    var oscLow = audio.createOscillator();
+    var oscHigh = audio.createOscillator();
+    var oscBody = audio.createOscillator();
+    var bodyGain = audio.createGain();
+    bodyGain.gain.value = 0.12;
+    if (wave && typeof oscLow.setPeriodicWave === 'function' && typeof oscHigh.setPeriodicWave === 'function') {
+      oscLow.setPeriodicWave(wave);
+      oscHigh.setPeriodicWave(wave);
+    } else {
+      oscLow.type = WAVE;
+      oscHigh.type = WAVE;
+    }
+    oscLow.frequency.value = f0 / UNISON_RATIO;
+    oscHigh.frequency.value = f0 * UNISON_RATIO;
+    oscBody.type = 'sine';
+    oscBody.frequency.value = f0 * 2;
+    oscLow.connect(stringOut);
+    oscHigh.connect(stringOut);
+    oscBody.connect(bodyGain);
+    bodyGain.connect(stringOut);
+    var stopAt = at + ATTACK_S + decaySec + 0.05;
+    oscLow.start(at);
+    oscHigh.start(at);
+    oscBody.start(at);
+    oscLow.stop(stopAt);
+    oscHigh.stop(stopAt);
+    oscBody.stop(stopAt);
+    var hBuf = ensureHammerBuffer();
+    if (hBuf && typeof audio.createBufferSource === 'function' && typeof audio.createBiquadFilter === 'function') {
+      var hSrc = audio.createBufferSource();
+      var hFilter = audio.createBiquadFilter();
+      var hGain = audio.createGain();
+      hSrc.buffer = hBuf;
+      hFilter.type = 'bandpass';
+      hFilter.frequency.value = Math.min(3800, Math.max(520, f0 * 3.1));
+      if (hFilter.Q) hFilter.Q.value = 1.35;
+      hGain.gain.setValueAtTime(FLOOR, at);
+      if (typeof hGain.gain.linearRampToValueAtTime === 'function') {
+        hGain.gain.linearRampToValueAtTime(0.042, at + 0.0015);
+      } else {
+        hGain.gain.exponentialRampToValueAtTime(0.042, at + 0.0015);
+      }
+      hGain.gain.exponentialRampToValueAtTime(FLOOR, at + 0.028);
+      hSrc.connect(hFilter);
+      hFilter.connect(hGain);
+      hGain.connect(dest);
+      hSrc.start(at);
+      hSrc.stop(at + 0.032);
+    }
+    voices[midi] = { oscs: [oscLow, oscHigh, oscBody], level: level };
   }
   function stopVoice(midi) {
     var voice = voices[midi];
     if (!voice || !audio) return;
     delete voices[midi];
     var at = audio.currentTime;
-    // The fall already under way is picked up where it has got to. Ramping
-    // without cancelling first would take the note back to full volume on its
-    // way out, which is a click rather than a release.
     var current = voice.level.gain.value;
     voice.level.gain.cancelScheduledValues(at);
     voice.level.gain.setValueAtTime(current > FLOOR ? current : FLOOR, at);
     voice.level.gain.exponentialRampToValueAtTime(FLOOR, at + RELEASE_S);
-    voice.osc.stop(at + RELEASE_S + 0.02);
+    for (var oscIdx = 0; oscIdx < voice.oscs.length; oscIdx += 1) {
+      voice.oscs[oscIdx].stop(at + RELEASE_S + 0.02);
+    }
   }
   function paintKey(midi, down) {
     var node = nodeByMidi[midi];

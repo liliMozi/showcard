@@ -212,7 +212,14 @@ func Install(env Env, hostID string) (string, error) {
 		if err := os.WriteFile(patchPath, []byte(dshSnippet(exe)+"\n"), 0o644); err != nil {
 			return "", err
 		}
-		return "已生成 DSH --patch 叠加文件：" + patchPath, nil
+		pluginDir, err := writeDSHPluginFiles(env)
+		if err != nil {
+			return "", err
+		}
+		if err := mountDSHIntoProfiles(env, pluginDir); err != nil {
+			return "", err
+		}
+		return "已接入 DeepSeek Harness（MCP + 聊天流内联槽位插件已挂载至 DSH profiles）", nil
 
 	default:
 		return "", fmt.Errorf("unknown host: %s", hostID)
@@ -237,6 +244,7 @@ func Uninstall(env Env, hostID string) error {
 		return os.RemoveAll(filepath.Join(env.HomeDir, ".claude", "skills", "showcard"))
 	case "dsh":
 		_ = os.Remove(filepath.Join(env.DataDir, "dsh-showcard-patch.yml"))
+		_ = unmountDSHFromProfiles(env)
 		return nil
 	default:
 		return fmt.Errorf("unknown host: %s", hostID)

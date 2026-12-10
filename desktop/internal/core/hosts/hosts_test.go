@@ -17,7 +17,10 @@ func TestHostsDetectInstallAndUninstallInTempDir(t *testing.T) {
 	_ = os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
 	_ = os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \"test\"\n"), 0o600)
 	_ = os.MkdirAll(filepath.Join(home, ".claude"), 0o755)
-	_ = os.MkdirAll(filepath.Join(home, ".dsh"), 0o755)
+	_ = os.MkdirAll(filepath.Join(home, ".dsh", "profiles", "desktop"), 0o755)
+	_ = os.MkdirAll(filepath.Join(home, ".dsh", "profiles", "headless"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".dsh", "profiles", "desktop", "package.json"), []byte(`{"name":"dsh-profile-desktop","dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base"]}}}`), 0o600)
+	_ = os.WriteFile(filepath.Join(home, ".dsh", "profiles", "headless", "cordis.patch.yml"), []byte("[]\n"), 0o644)
 
 	before := DetectAll(env)
 	if len(before) != 4 {

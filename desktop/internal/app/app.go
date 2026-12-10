@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"showcard-desktop/internal/control/client"
 	"showcard-desktop/internal/core/board"
 	"showcard-desktop/internal/core/card"
 	"showcard-desktop/internal/core/hosts"
@@ -41,8 +43,52 @@ type App struct {
 	quitting bool
 }
 
+// reconcileExistingDaemon prevents headless ctl serve vs GUI split-brain before opening JSON stores.
+func reconcileExistingDaemon(dataDir, exePath string, background bool) bool {
+	cli := client.New(dataDir, exePath)
+	base, info, ok := cli.CheckAlive()
+	if !ok || info.PID == os.Getpid() {
+		return false
+	}
+	httpCli := &http.Client{Timeout: 800 * time.Millisecond}
+	if info.Mode == "gui" {
+		if !background {
+			req, err := http.NewRequest(http.MethodPost, base+"/api/ui/focus-board", nil)
+			if err == nil {
+				req.Header.Set("X-Showcard-Token", info.Token)
+				if resp, err := httpCli.Do(req); err == nil {
+					_ = resp.Body.Close()
+				}
+			}
+		}
+		return true
+	}
+	// Existing headless daemon (ctl serve): shut it down cleanly so its flushed disk state
+	// is loaded by this GUI instance with a single authoritative daemon.
+	req, err := http.NewRequest(http.MethodPost, base+"/api/shutdown", nil)
+	if err == nil {
+		if resp, err := httpCli.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if _, _, alive := cli.CheckAlive(); !alive {
+			break
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	return false
+}
+
 // Start initializes core stores, local HTTP server, tray, and Evergarden-style window lifecycle.
 func Start(dataDir, exePath string) (*App, error) {
+	background := os.Getenv("SHOWCARD_BACKGROUND") == "1"
+	if reconcileExistingDaemon(dataDir, exePath, background) {
+		mygo.App.Quit()
+		return nil, nil
+	}
+
 	cards, err := card.Open(filepath.Join(dataDir, "cards.json"))
 	if err != nil {
 		return nil, err
@@ -205,15 +251,19 @@ func Start(dataDir, exePath string) (*App, error) {
 	tray.OnClick(func() { a.flyout.Toggle() })
 	tray.OnRightClick(func() { a.flyout.Toggle() })
 
-	// Restore kept/pinned cards if enabled, then open main Chalkboard window.
-	if sets.Get().RestorePinnedOnLaunch {
-		for _, c := range cards.List() {
-			if c.Pinned {
-				a.cardWins.Open(c.ID)
+	// Restore kept/pinned cards if enabled, then open main Chalkboard window unless launched in --background.
+	if background {
+		mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
+	} else {
+		if sets.Get().RestorePinnedOnLaunch {
+			for _, c := range cards.List() {
+				if c.Pinned {
+					a.cardWins.Open(c.ID)
+				}
 			}
 		}
+		a.OpenBoard()
 	}
-	a.OpenBoard()
 	return a, nil
 }
 
@@ -264,7 +314,9 @@ func (a *App) OpenBoardView(view string) {
 		TitleBarStyle:        mygo.TitleBarHidden,
 		HideWindowButtons:    runtime.GOOS == "windows",
 		TrafficLightPosition: &mygo.Point{X: 16, Y: 14},
+		Page:                 defaultPageOptions(),
 	})
+	installNativeContextMenuGuard(createdWin)
 
 	a.mu.Lock()
 	a.boardWin = createdWin

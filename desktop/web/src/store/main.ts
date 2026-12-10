@@ -7,6 +7,7 @@ import {
   type ShowcardAdapter,
 } from "../core/api";
 import type { AppSettings } from "../core/board-model";
+import { openHanaContextMenu } from "../core/context-menu";
 import { closeIcon, copyIcon } from "../core/icons";
 
 installAppChromeGuards();
@@ -112,6 +113,26 @@ function renderRecipes(): void {
     const card = document.createElement("div");
     card.className = "recipe-card";
     card.addEventListener("click", () => openRecipePreview(rec));
+    card.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openHanaContextMenu(ev.clientX, ev.clientY, [
+        { label: "预览配方", onSelect: () => openRecipePreview(rec) },
+        {
+          label: rec.installed ? "停用配方" : "启用配方",
+          checked: rec.installed,
+          onSelect: async () => {
+            try {
+              await adapter.setRecipeInstalled(rec.id, !rec.installed);
+              recipes = await adapter.listRecipes();
+              renderRecipes();
+            } catch (err) {
+              showToast(String(err));
+            }
+          },
+        },
+      ]);
+    });
 
     const icon = document.createElement("img");
     icon.className = "recipe-icon";
@@ -170,6 +191,34 @@ function renderConnect(): void {
   for (const host of hostsList) {
     const row = document.createElement("div");
     row.className = "agent-row";
+    row.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openHanaContextMenu(ev.clientX, ev.clientY, [
+        {
+          label: "复制配置片段",
+          icon: copyIcon(),
+          onSelect: async () => {
+            await adapter.copyText(host.snippet);
+            showToast(`已复制 ${host.name} 配置`);
+          },
+        },
+        {
+          label: host.connected ? "断开接入" : "一键接入",
+          checked: host.connected,
+          onSelect: async () => {
+            try {
+              const res = await adapter.setHostConnected(host.id, !host.connected);
+              hostsList = res.hosts;
+              renderConnect();
+              if (res.message) showToast(res.message);
+            } catch (err) {
+              showToast(String(err));
+            }
+          },
+        },
+      ]);
+    });
 
     const dot = document.createElement("span");
     dot.className = `status-dot ${host.connected ? "status-dot--on" : ""}`;

@@ -449,7 +449,11 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 			writeCardErr(w, err)
 			return
 		}
-		doc, _ := s.opts.Board.AddCardToPage("", fork.ID)
+		doc, err := s.opts.Board.AddCardToPage("", fork.ID)
+		if err != nil {
+			writeBoardErr(w, err)
+			return
+		}
 		vizPath := s.writeVisualizePreview(fork)
 		s.NotifyBoardChange()
 		writeJSON(w, http.StatusCreated, map[string]any{
@@ -472,11 +476,15 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 			writeCardErr(w, err)
 			return
 		}
+		doc, _ := s.opts.Board.AddCardToPage("", fork.ID)
+		s.NotifyBoardChange()
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"ok":           true,
 			"forkedCardId": fork.ID,
+			"pageId":       doc.ActivePageID,
 			"card":         fork,
 			"viewUrl":      s.ViewURL(fork),
+			"board":        doc,
 		})
 
 	case "export":

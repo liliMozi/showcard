@@ -218,6 +218,12 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 		Width:  1000,
 		Height: 680,
 		Hidden: true,
+		Page:   mygo.PageOptions{DevTools: mygo.DevToolsDisabled},
+	})
+	w.Page().OnContextMenu(func(e *mygo.ContextMenuEvent) {
+		if !e.Editable {
+			e.PreventDefault()
+		}
 	})
 	defer w.Destroy()
 
@@ -238,41 +244,87 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 		time.Sleep(250 * time.Millisecond)
 	}
 
-	// 1. Verify text selection is locked down across UI chrome in real WKWebView.
-	type selReport struct {
-		BodyUserSelect  string `json:"bodyUserSelect"`
-		DotUserSelect   string `json:"dotUserSelect"`
-		TitleUserSelect string `json:"titleUserSelect"`
-		SelectedAfter   string `json:"selectedAfter"`
+	// 1. Verify text selection lockdown + Edge-to-Edge Chalkboard card geometry in real WKWebView.
+	type selAndEdgeReport struct {
+		BodyUserSelect  string  `json:"bodyUserSelect"`
+		DotUserSelect   string  `json:"dotUserSelect"`
+		GrabUserSelect  string  `json:"grabUserSelect"`
+		SelectedAfter   string  `json:"selectedAfter"`
+		HeadPosition    string  `json:"headPosition"`
+		HeadBorderBot   string  `json:"headBorderBot"`
+		BodyTopDelta    float64 `json:"bodyTopDelta"`
+		BodyHeightDelta float64 `json:"bodyHeightDelta"`
+		BodyWidthDelta  float64 `json:"bodyWidthDelta"`
 	}
-	sel := evalJSON[selReport](t, w, `(() => {
+	sel := evalJSON[selAndEdgeReport](t, w, `(() => {
 		const bodyUS = getComputedStyle(document.body).webkitUserSelect || getComputedStyle(document.body).userSelect;
 		const dot = document.querySelector('.page-dot');
-		const title = document.querySelector('.cb-card-title');
+		const shell = document.querySelector('.cb-card-shell[data-card-id]');
+		const head = shell ? shell.querySelector('.cb-card-head') : null;
+		const grab = shell ? shell.querySelector('.cb-grabber-hit') : null;
+		const body = shell ? shell.querySelector('.cb-card-body') : null;
 		const dotUS = dot ? (getComputedStyle(dot).webkitUserSelect || getComputedStyle(dot).userSelect) : '';
-		const titleUS = title ? (getComputedStyle(title).webkitUserSelect || getComputedStyle(title).userSelect) : '';
-		if (title) {
+		const grabUS = grab ? (getComputedStyle(grab).webkitUserSelect || getComputedStyle(grab).userSelect) : '';
+		if (dot) {
 			const range = document.createRange();
-			range.selectNodeContents(title);
+			range.selectNodeContents(dot);
 			const s = window.getSelection();
 			s?.removeAllRanges();
 			const ev = new Event('selectstart', { bubbles: true, cancelable: true });
-			const allowed = title.dispatchEvent(ev);
+			const allowed = dot.dispatchEvent(ev);
 			if (allowed) s?.addRange(range);
 		}
+		const sr = shell.getBoundingClientRect();
+		const br = body.getBoundingClientRect();
+		const hs = getComputedStyle(head);
 		return JSON.stringify({
 			bodyUserSelect: bodyUS,
 			dotUserSelect: dotUS,
-			titleUserSelect: titleUS,
+			grabUserSelect: grabUS,
 			selectedAfter: window.getSelection()?.toString() || '',
+			headPosition: hs.position,
+			headBorderBot: hs.borderBottomWidth,
+			bodyTopDelta: Math.abs(br.top - sr.top),
+			bodyHeightDelta: Math.abs(br.height - sr.height),
+			bodyWidthDelta: Math.abs(br.width - sr.width),
 		});
 	})()`)
-	if sel.BodyUserSelect != "none" || sel.DotUserSelect != "none" || sel.TitleUserSelect != "none" {
+	if sel.BodyUserSelect != "none" || sel.DotUserSelect != "none" || sel.GrabUserSelect != "none" {
 		t.Fatalf("expected webkitUserSelect='none' across chrome, got %+v", sel)
 	}
 	if sel.SelectedAfter != "" {
 		t.Fatalf("expected empty selection after selectstart on chrome, got %q", sel.SelectedAfter)
 	}
+	if sel.HeadPosition != "absolute" || sel.HeadBorderBot != "0px" || sel.BodyTopDelta > 2.5 || sel.BodyHeightDelta > 2.5 || sel.BodyWidthDelta > 2.5 {
+		t.Fatalf("expected edge-to-edge Chalkboard card body & transparent overlay head, got %+v", sel)
+	}
+
+	// 1b. Verify custom Hana context menu opens on right-click (and closes on Escape).
+	type menuReport struct {
+		Open      bool     `json:"open"`
+		ItemCount int      `json:"itemCount"`
+		Labels    []string `json:"labels"`
+	}
+	menu := evalJSON[menuReport](t, w, `(() => new Promise((resolve) => {
+		const grab = document.querySelector('.cb-grabber-hit');
+		const r = grab.getBoundingClientRect();
+		grab.dispatchEvent(new MouseEvent('contextmenu', {
+			bubbles: true, cancelable: true, button: 2,
+			clientX: r.left + r.width / 2, clientY: r.top + 10,
+		}));
+		setTimeout(() => {
+			const m = document.querySelector('.hana-menu');
+			const items = m ? Array.from(m.querySelectorAll('.hana-menu-item')).map(el => el.textContent.trim()) : [];
+			resolve(JSON.stringify({ open: Boolean(m), itemCount: items.length, labels: items }));
+		}, 120);
+	}))()`)
+	t.Logf("Custom Hana context menu report: %+v", menu)
+	if !menu.Open || menu.ItemCount < 4 {
+		t.Fatalf("expected custom .hana-menu with >=4 items, got %+v", menu)
+	}
+	_, _ = saveSnap(t, w, "wk_06_edge_to_edge_and_context_menu.png")
+	_, _ = w.Page().Eval(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
+	time.Sleep(80 * time.Millisecond)
 
 	// 2. Capture initial 2-column Chalkboard state.
 	_, imgInitial := saveSnap(t, w, "wk_01_initial.png")
@@ -291,10 +343,10 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 	}
 	drag2 := evalJSON[multiDragReport](t, w, `(() => new Promise((resolve) => {
 		const a = document.querySelectorAll('.cb-card-shell[data-card-id]')[0];
-		const headA = a.querySelector('.cb-card-head');
+		const headA = a.querySelector('.cb-grabber-hit');
 		const r0 = a.getBoundingClientRect();
 		const hA = headA.getBoundingClientRect();
-		const sx = hA.left + 80, sy = hA.top + 16;
+		const sx = hA.left + hA.width / 2, sy = hA.top + 10;
 
 		// Drag #1: small drag within own slot -> release -> returnLiftToOrigin
 		headA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, pointerId: 11, clientX: sx, clientY: sy }));
@@ -306,7 +358,7 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 		// Wait for Drag #1 return animation to complete (~520ms)
 		setTimeout(() => {
 			const hA2 = headA.getBoundingClientRect();
-			const sx2 = hA2.left + 80, sy2 = hA2.top + 16;
+			const sx2 = hA2.left + hA2.width / 2, sy2 = hA2.top + 10;
 			headA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, pointerId: 12, clientX: sx2, clientY: sy2 }));
 			for (let i = 1; i <= 8; i++) {
 				window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', buttons: 1, pointerId: 12, clientX: sx2 + 25 * i, clientY: sy2 + 12 * i }));
@@ -343,14 +395,14 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 	}
 	drag3 := evalJSON[drag3Report](t, w, `(() => new Promise((resolve) => {
 		const a = document.querySelectorAll('.cb-card-shell[data-card-id]')[0];
-		const headA = a.querySelector('.cb-card-head');
+		const headA = a.querySelector('.cb-grabber-hit');
 		const d2 = window.__e2eDrag2;
 		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 0, pointerId: 12, clientX: d2.tx, clientY: d2.ty }));
 
 		setTimeout(() => {
 			// Grab mid-return!
 			const hA3 = headA.getBoundingClientRect();
-			const sx3 = hA3.left + 80, sy3 = hA3.top + 16;
+			const sx3 = hA3.left + hA3.width / 2, sy3 = hA3.top + 10;
 			headA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, pointerId: 13, clientX: sx3, clientY: sy3 }));
 			for (let i = 1; i <= 8; i++) {
 				window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', buttons: 1, pointerId: 13, clientX: sx3 + 22 * i, clientY: sy3 + 10 * i }));
@@ -386,12 +438,12 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 	mid := evalJSON[midDragReport](t, w, `(() => new Promise((resolve) => {
 		const shells = Array.from(document.querySelectorAll('.cb-card-shell[data-card-id]'));
 		const a = shells[0], b = shells[1];
-		const headA = a.querySelector('.cb-card-head');
+		const headA = a.querySelector('.cb-grabber-hit');
 		const rA0 = a.getBoundingClientRect();
 		const rB0 = b.getBoundingClientRect();
 		const childB = b.closest('[data-layout-panel-child-id]');
 		const hA = headA.getBoundingClientRect();
-		const sx = hA.left + 80, sy = hA.top + 16;
+		const sx = hA.left + hA.width / 2, sy = hA.top + 10;
 		const tx = rB0.left + rB0.width * 0.82, ty = rB0.top + 95;
 		window.__e2eDrag = { tx, ty, headA, aId: a.dataset.cardId, bId: b.dataset.cardId };
 

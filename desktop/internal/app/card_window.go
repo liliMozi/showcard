@@ -71,6 +71,7 @@ func (m *cardWindowManager) Open(cardID string) {
 	q := url.Values{}
 	q.Set("cardId", c.ID)
 
+	noFocus := os.Getenv("SHOWCARD_NO_FOCUS") == "1"
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:             c.Title,
 		URL:               m.app.uiPageURL("/ui/detached.html", q),
@@ -82,8 +83,11 @@ func (m *cardWindowManager) Open(cardID string) {
 		AlwaysOnTop:       st.AlwaysOnTop,
 		TitleBarStyle:     mygo.TitleBarHidden,
 		HideWindowButtons: true, // Zero macOS traffic lights — custom-drawn Hana chrome only.
+		Hidden:            noFocus,
 		StateKey:          "card-" + c.ID,
+		Page:              defaultPageOptions(),
 	})
+	installNativeContextMenuGuard(win)
 
 	ent := &detachedEntry{
 		win:         win,

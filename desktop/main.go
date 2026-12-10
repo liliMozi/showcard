@@ -27,6 +27,16 @@ func main() {
 	dataDir := client.DefaultDataDir()
 	exePath := resolveExecutablePath()
 
+	background := os.Getenv("SHOWCARD_BACKGROUND") == "1"
+	for _, arg := range os.Args[1:] {
+		if arg == "--background" || arg == "-background" {
+			background = true
+		}
+	}
+	if background {
+		_ = os.Setenv("SHOWCARD_BACKGROUND", "1")
+	}
+
 	mygo.App.WhenReady(func() {
 		if _, err := app.Start(dataDir, exePath); err != nil {
 			log.Fatalf("showcard-desktop: start: %v", err)

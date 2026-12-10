@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	CardResourceURI = "ui://showcard/card.html"
-	CardMIMEType    = "text/html;profile=mcp-app"
+	CardResourceURI       = "ui://showcard/card-v2.html"
+	LegacyCardResourceURI = "ui://showcard/card.html"
+	CardMIMEType          = "text/html;profile=mcp-app"
 )
 
 // Caller abstracts HTTP JSON calls to the local Showcard companion daemon.
@@ -154,14 +155,14 @@ func (s *Server) handle(req rpcRequest) {
 			URI string `json:"uri"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
-		if p.URI != CardResourceURI {
+		if p.URI != CardResourceURI && p.URI != LegacyCardResourceURI {
 			s.writeError(req.ID, -32602, "unknown resource uri: "+p.URI)
 			return
 		}
 		s.writeResult(req.ID, map[string]any{
 			"contents": []map[string]any{
 				{
-					"uri":      CardResourceURI,
+					"uri":      p.URI,
 					"mimeType": CardMIMEType,
 					"text":     shell.BuildMCPAppShellHTML(),
 					"_meta":    map[string]any{"ui": map[string]any{"prefersBorder": false}},
@@ -425,7 +426,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"structuredContent": data,
 		}, 0, nil
 
-	case "card_fork_to_board":
+	case "card_fork_to_board", "card_pin_fork":
 		cardID, _ := args["cardId"].(string)
 		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/fork-to-board", map[string]any{})
 		if err != nil {

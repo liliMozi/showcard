@@ -5,6 +5,7 @@ import {
   installAppChromeGuards,
   type ShowcardAdapter,
 } from "../core/api";
+import { openHanaContextMenu, openHanaInlinePrompt, type HanaMenuEntry } from "../core/context-menu";
 import {
   computeCollectionEntries,
   findCardLocation,
@@ -370,6 +371,12 @@ function renderPageNav(): void {
       } catch (err) {
         showToast(String(err));
       }
+    });
+
+    dot.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openPageDotMenu(ev.clientX, ev.clientY, page);
     });
 
     items.appendChild(dot);
@@ -1055,6 +1062,345 @@ function bindSeparatorResize(
   });
 }
 
+function openPageDotMenu(x: number, y: number, page: BoardPage): void {
+  if (!snapshot) return;
+  const canDelete = snapshot.board.pages.length > 1 && page.id !== "home";
+  openHanaContextMenu(x, y, [
+    {
+      label: "重命名页面…",
+      onSelect: async () => {
+        const nextName = await openHanaInlinePrompt({
+          x,
+          y,
+          title: "重命名黑板页面",
+          initialValue: page.name,
+          placeholder: "输入页面名称",
+        });
+        if (!nextName || nextName === page.name) return;
+        try {
+          const board = await adapter.renamePage(page.id, nextName);
+          if (snapshot) snapshot.board = board;
+          renderAll();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    {
+      label: "新建黑板页面",
+      icon: plusIcon(),
+      onSelect: async () => {
+        try {
+          const res = await adapter.createPage("");
+          if (snapshot) snapshot.board = res.board;
+          viewMode = "chalkboard";
+          renderAll();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    { kind: "sep" },
+    {
+      label: "删除此页",
+      icon: closeIcon(),
+      danger: true,
+      disabled: !canDelete,
+      onSelect: async () => {
+        if (!canDelete) return;
+        try {
+          const board = await adapter.deletePage(page.id);
+          if (snapshot) snapshot.board = board;
+          renderAll();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+  ]);
+}
+
+function openStageBackgroundMenu(x: number, y: number): void {
+  const activePage = snapshot ? getActivePage(snapshot.board) : null;
+  openHanaContextMenu(x, y, [
+    {
+      label: "新建黑板页面",
+      icon: plusIcon(),
+      onSelect: async () => {
+        try {
+          const res = await adapter.createPage("");
+          if (snapshot) snapshot.board = res.board;
+          viewMode = "chalkboard";
+          renderAll();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    {
+      label: viewMode === "chalkboard" ? "打开收藏陈列" : "返回黑板桌面",
+      icon: collectionIcon(),
+      onSelect: () => {
+        viewMode = viewMode === "chalkboard" ? "collection" : "chalkboard";
+        renderAll();
+      },
+    },
+    {
+      label: "铸一张示例卡片",
+      icon: boardAddIcon(),
+      onSelect: async () => {
+        try {
+          await adapter.mintSampleCard(activePage?.id);
+          showToast("已铸造示例卡片");
+          await refresh();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    { kind: "sep" },
+    {
+      label: "打开配方商店",
+      onSelect: () => {
+        void adapter.openStore("recipes");
+      },
+    },
+  ]);
+}
+
+function openChalkboardCardMenu(x: number, y: number, page: BoardPage, card: CardSummary): void {
+  if (!snapshot) return;
+  const otherPages = snapshot.board.pages.filter((p) => p.id !== page.id);
+  const items: HanaMenuEntry[] = [
+    {
+      label: "弹出为独立窗口",
+      icon: pictureInPicture2Icon(14),
+      onSelect: async () => {
+        try {
+          await adapter.detachCard(card.cardId);
+          showToast("已弹出独立窗口");
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    {
+      label: card.pinned ? "取消收藏" : "收藏",
+      icon: card.pinned ? starCheckIcon() : starIcon(),
+      checked: card.pinned,
+      onSelect: async () => {
+        try {
+          await adapter.setCardKept(card.cardId, !card.pinned);
+          await refresh();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    { kind: "sep" },
+  ];
+
+  if (otherPages.length > 0) {
+    items.push({ kind: "label", text: "移至其他页面" });
+    for (const target of otherPages.slice(0, 5)) {
+      items.push({
+        label: `移至「${target.name}」`,
+        onSelect: async () => {
+          try {
+            const board = await adapter.moveCardToPage(card.cardId, page.id, target.id);
+            if (snapshot) snapshot.board = board;
+            renderAll();
+            showToast(`已移至「${target.name}」`);
+          } catch (err) {
+            showToast(String(err));
+          }
+        },
+      });
+    }
+  }
+  items.push({
+    label: "移至新建页面",
+    icon: plusIcon(),
+    onSelect: async () => {
+      try {
+        const res = await adapter.createPageWithCard(card.cardId, page.id, "");
+        if (snapshot) snapshot.board = res.board;
+        renderAll();
+        showToast(`已移至「${res.page.name}」`);
+      } catch (err) {
+        showToast(String(err));
+      }
+    },
+  });
+
+  items.push(
+    { kind: "sep" },
+    {
+      label: "收起至收藏陈列",
+      icon: putAwayIcon(),
+      onSelect: async () => {
+        const flipBefore = captureCardFlipRects();
+        try {
+          const board = await adapter.removeCardFromPage(page.id, card.cardId);
+          if (snapshot) snapshot.board = board;
+          renderAll();
+          playCardFlipTransitions(flipBefore);
+          showToast("已收起至收藏陈列");
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    {
+      label: "删除卡片",
+      icon: closeIcon(),
+      danger: true,
+      onSelect: async () => {
+        const flipBefore = captureCardFlipRects();
+        try {
+          await adapter.deleteCard(card.cardId);
+          await refresh();
+          playCardFlipTransitions(flipBefore);
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+  );
+
+  openHanaContextMenu(x, y, items);
+}
+
+function openCollectionTileMenu(x: number, y: number, card: CardSummary, folderId: string): void {
+  const items: HanaMenuEntry[] = [
+    {
+      label: "放到当前黑板页",
+      icon: boardAddIcon(),
+      onSelect: () => sendCardToActiveChalkboard(card.cardId),
+    },
+    {
+      label: "弹出为独立窗口",
+      icon: pictureInPicture2Icon(14),
+      onSelect: async () => {
+        try {
+          await adapter.detachCard(card.cardId);
+          showToast("已弹出独立窗口");
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    {
+      label: card.pinned ? "取消收藏" : "收藏",
+      icon: card.pinned ? starCheckIcon() : starIcon(),
+      checked: card.pinned,
+      onSelect: async () => {
+        try {
+          await adapter.setCardKept(card.cardId, !card.pinned);
+          await refresh();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+  ];
+  if (folderId) {
+    items.push({
+      label: "移出堆叠",
+      onSelect: async () => {
+        try {
+          const board = await adapter.moveCard(card.cardId, "", 0);
+          if (snapshot) snapshot.board = board;
+          renderAll();
+          showToast("已移出堆叠");
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    });
+  }
+  items.push(
+    { kind: "sep" },
+    {
+      label: "删除卡片",
+      icon: closeIcon(),
+      danger: true,
+      onSelect: async () => {
+        try {
+          await adapter.deleteCard(card.cardId);
+          await refresh();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+  );
+  openHanaContextMenu(x, y, items);
+}
+
+function openFolderPileMenu(x: number, y: number, folder: BoardFolder): void {
+  openHanaContextMenu(x, y, [
+    {
+      label: folder.collapsed ? "展开堆叠" : "收起为堆叠",
+      onSelect: async () => {
+        const before = captureRects(mainStageEl, "[data-card-id]", "data-card-id");
+        try {
+          const board = await adapter.setFolderCollapsed(folder.id, !folder.collapsed);
+          if (snapshot) snapshot.board = board;
+          renderAll();
+          animateSpringFlip(mainStageEl, "[data-card-id]", "data-card-id", before);
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    {
+      label: "重命名堆叠…",
+      onSelect: async () => {
+        const nextName = await openHanaInlinePrompt({
+          x,
+          y,
+          title: "重命名堆叠",
+          initialValue: folder.name,
+          placeholder: "输入堆叠名称",
+        });
+        if (!nextName || nextName === folder.name) return;
+        try {
+          const board = await adapter.renameFolder(folder.id, nextName);
+          if (snapshot) snapshot.board = board;
+          renderAll();
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+    { kind: "sep" },
+    {
+      label: "解散堆叠",
+      icon: closeIcon(),
+      danger: true,
+      onSelect: async () => {
+        try {
+          const board = await adapter.deleteFolder(folder.id);
+          if (snapshot) snapshot.board = board;
+          renderAll();
+          showToast("已解散堆叠");
+        } catch (err) {
+          showToast(String(err));
+        }
+      },
+    },
+  ]);
+}
+
+document.addEventListener("contextmenu", (ev) => {
+  const target = ev.target as HTMLElement | null;
+  if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+  if (target?.closest(".hana-menu, .cb-card-shell, .page-dot, .card-tile-wrap, .pile-wrap, .folder-expanded")) return;
+  ev.preventDefault();
+  openStageBackgroundMenu(ev.clientX, ev.clientY);
+});
+
 function renderSlotNode(
   page: BoardPage,
   slot: SlotNode,
@@ -1077,14 +1423,23 @@ function renderSlotNode(
   }
 
   shell.dataset.cardId = activeCard.cardId;
+  shell.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openChalkboardCardMenu(ev.clientX, ev.clientY, page, activeCard);
+  });
 
   const head = document.createElement("header");
   head.className = "cb-card-head";
 
+  const grabberHit = document.createElement("div");
+  grabberHit.className = "cb-grabber-hit";
+  grabberHit.title = `${activeCard.title || "卡片"} · 拖动排列或右键菜单`;
   const grabber = document.createElement("div");
   grabber.className = "cb-grabber";
   grabber.setAttribute("aria-hidden", "true");
-  head.appendChild(grabber);
+  grabberHit.appendChild(grabber);
+  head.appendChild(grabberHit);
 
   if (cards.length > 1) {
     const tabs = document.createElement("div");
@@ -1109,14 +1464,9 @@ function renderSlotNode(
       tabs.appendChild(tabBtn);
     }
     head.appendChild(tabs);
-  } else {
-    const title = document.createElement("div");
-    title.className = "cb-card-title";
-    title.textContent = activeCard.title || "未命名卡片";
-    head.appendChild(title);
   }
 
-  bindHanaCardDrag(head, shell, page, slot, activeCard);
+  bindHanaCardDrag(grabberHit, shell, page, slot, activeCard);
 
   const actions = document.createElement("div");
   actions.className = "cb-card-actions";
@@ -1204,9 +1554,13 @@ function renderSlotNode(
   iframe.setAttribute("sandbox", "allow-scripts allow-forms");
   iframe.src = activeCard.embedUrl;
   body.appendChild(iframe);
-  chalkboardCleanups.push(bindCardIframeBridge(iframe, activeCard.cardId, adapter));
+  chalkboardCleanups.push(
+    bindCardIframeBridge(iframe, activeCard.cardId, adapter, {
+      onContextMenu: (pos) => openChalkboardCardMenu(pos.clientX, pos.clientY, page, activeCard),
+    }),
+  );
 
-  shell.append(head, body);
+  shell.append(body, head);
   slotWrap.appendChild(shell);
   return slotWrap;
 }
@@ -1816,6 +2170,11 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
   title.textContent = card.title || "未命名卡片";
 
   wrap.append(tile, title);
+  wrap.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openCollectionTileMenu(ev.clientX, ev.clientY, card, folderId);
+  });
 
   // Real pointer-drag lifting (no HTML5 DnD ghost glitches in WKWebView)
   type CollectionDropTarget =
@@ -2163,6 +2522,11 @@ function renderCollapsedPile(folder: BoardFolder, cards: CardSummary[]): HTMLEle
   count.textContent = String(cards.length);
   meta.append(name, count);
   wrap.append(stage, meta);
+  wrap.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openFolderPileMenu(ev.clientX, ev.clientY, folder);
+  });
 
   return wrap;
 }
@@ -2174,6 +2538,11 @@ function renderExpandedFolder(folder: BoardFolder, cards: CardSummary[]): HTMLEl
 
   const head = document.createElement("div");
   head.className = "folder-head";
+  head.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openFolderPileMenu(ev.clientX, ev.clientY, folder);
+  });
 
   const toggleBtn = document.createElement("button");
   toggleBtn.type = "button";

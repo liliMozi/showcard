@@ -1165,3 +1165,161 @@ input:focus-visible {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* ─── Hana / Evergarden Custom Context Menu ────────────────────────────────── */
+
+.hana-menu {
+  position: fixed;
+  z-index: 260;
+  min-width: 172px;
+  max-width: 260px;
+  outline: none;
+  pointer-events: auto;
+  filter: drop-shadow(0 12px 28px rgba(24, 22, 18, 0.14)) drop-shadow(0 2px 6px rgba(24, 22, 18, 0.08));
+}
+
+:root[data-theme="midnight"] .hana-menu {
+  filter: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.42)) drop-shadow(0 2px 8px rgba(0, 0, 0, 0.28));
+}
+
+.hana-menu-surface {
+  position: relative;
+  padding: 5px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  corner-shape: squircle;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  opacity: 0;
+  transform: scale(0.97);
+  transition: opacity 95ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.hana-menu[data-open="true"] .hana-menu-surface {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.hana-menu-item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 7px;
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--text);
+  font: 400 13px/1.3 var(--font-ui);
+  text-align: left;
+  cursor: default;
+  outline: none;
+  transition: background-color var(--duration-instant) var(--ease-out), color var(--duration-instant) var(--ease-out);
+}
+
+.hana-menu-item:hover,
+.hana-menu-item[data-focused="true"],
+.hana-menu-item:focus-visible {
+  background: var(--overlay-subtle);
+}
+
+.hana-menu-item--danger {
+  color: var(--danger);
+}
+
+.hana-menu-item--danger:hover,
+.hana-menu-item--danger[data-focused="true"] {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.hana-menu-item:disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.hana-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--text-muted);
+}
+
+.hana-menu-item--danger .hana-menu-icon {
+  color: var(--danger);
+}
+
+.hana-menu-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hana-menu-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--accent);
+}
+
+.hana-menu-sep {
+  height: 1px;
+  margin: 4px 7px;
+  background: var(--border);
+  opacity: 0.72;
+}
+
+.hana-menu-label {
+  padding: 4px 9px 2px;
+  font: 500 11px/1.2 var(--font-ui);
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.hana-prompt {
+  min-width: 240px;
+}
+
+.hana-prompt-surface {
+  padding: 10px;
+  gap: 8px;
+}
+
+.hana-prompt-title {
+  font: 600 12.5px/1.3 var(--font-ui);
+  color: var(--text);
+}
+
+.hana-prompt-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 13px/1 var(--font-ui);
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.hana-prompt-input:focus {
+  border-color: var(--accent);
+}
+
+.hana-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}

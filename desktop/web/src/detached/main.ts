@@ -5,6 +5,7 @@ import {
   LoopbackAdapter,
   type ShowcardAdapter,
 } from "../core/api";
+import { openHanaContextMenu } from "../core/context-menu";
 import {
   closeIcon,
   dockBackIcon,
@@ -150,6 +151,40 @@ async function init(): Promise<void> {
   fullScreen = Boolean((winState as { fullScreen?: boolean }).fullScreen);
   syncChromeIcons();
 
+  function openDetachedMenu(x: number, y: number): void {
+    openHanaContextMenu(x, y, [
+      { label: "回到黑板桌面", icon: dockBackIcon(), onSelect: () => { void adapter.windowAction(cardId, "dock-back"); } },
+      {
+        label: alwaysOnTop ? "取消置顶" : "置顶窗口",
+        icon: alwaysOnTop ? unpinIcon() : pinIcon(),
+        checked: alwaysOnTop,
+        onSelect: () => { btnPinTop.click(); },
+      },
+      {
+        label: pinned ? "取消收藏" : "收藏此卡",
+        icon: pinned ? starCheckIcon() : starIcon(),
+        checked: pinned,
+        onSelect: () => { btnKeep.click(); },
+      },
+      {
+        label: fullScreen ? "退出全屏" : "全屏",
+        icon: fullScreenIcon(fullScreen),
+        checked: fullScreen,
+        onSelect: () => { btnFullScreen.click(); },
+      },
+      { kind: "sep" },
+      { label: "存为图片 (.png)", icon: screenshotIcon(), onSelect: () => { btnScreenshot.click(); } },
+      { label: "导出卡片 (.card.zip)", icon: exportIcon(), onSelect: () => { btnExport.click(); } },
+      { kind: "sep" },
+      { label: "关闭窗口", icon: closeIcon(), danger: true, onSelect: () => { btnClose.click(); } },
+    ]);
+  }
+
+  document.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    openDetachedMenu(ev.clientX, ev.clientY);
+  });
+
   const iframe = document.createElement("iframe");
   iframe.className = "detached-frame";
   iframe.setAttribute("sandbox", "allow-scripts allow-forms");
@@ -157,7 +192,9 @@ async function init(): Promise<void> {
   iframe.src = `${cardRes.viewUrl}?embed=1&theme=${themeParam}`;
   bodyEl.innerHTML = "";
   bodyEl.appendChild(iframe);
-  bindCardIframeBridge(iframe, cardId, adapter);
+  bindCardIframeBridge(iframe, cardId, adapter, {
+    onContextMenu: (pos) => openDetachedMenu(pos.clientX, pos.clientY),
+  });
 }
 
 void init();

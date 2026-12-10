@@ -307,6 +307,10 @@ export class LoopbackAdapter implements ShowcardAdapter {
   }
 }
 
+export interface CardIframeBridgeOptions {
+  onContextMenu?: (pos: { clientX: number; clientY: number }) => void;
+}
+
 /**
  * Bridges postMessage calls from a sandboxed <iframe sandbox="allow-scripts allow-forms">
  * (NO allow-same-origin) to the loopback daemon, and pushes live SSE state updates back in.
@@ -315,11 +319,23 @@ export function bindCardIframeBridge(
   iframe: HTMLIFrameElement,
   cardId: string,
   adapter: ShowcardAdapter,
+  options?: CardIframeBridgeOptions,
 ): () => void {
   const onMessage = async (event: MessageEvent) => {
     if (event.source !== iframe.contentWindow) return;
     const msg = event.data;
     if (!msg || typeof msg !== "object" || !msg.__showcardFrame || msg.cardId !== cardId) return;
+
+    if (msg.action === "contextmenu") {
+      const rect = iframe.getBoundingClientRect();
+      const rawX = Number(msg.payload?.clientX ?? 0);
+      const rawY = Number(msg.payload?.clientY ?? 0);
+      options?.onContextMenu?.({
+        clientX: rect.left + (Number.isFinite(rawX) ? rawX : 0),
+        clientY: rect.top + (Number.isFinite(rawY) ? rawY : 0),
+      });
+      return;
+    }
 
     let response: Record<string, unknown>;
     try {
@@ -380,6 +396,15 @@ export function installAppChromeGuards(): void {
   );
   document.addEventListener(
     "dragstart",
+    (e) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    "contextmenu",
     (e) => {
       if (!isEditableTarget(e.target)) {
         e.preventDefault();

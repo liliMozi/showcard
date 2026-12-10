@@ -48,7 +48,9 @@ func (a *App) OpenStore(tab string) {
 		TitleBarStyle:        mygo.TitleBarHidden,
 		HideWindowButtons:    runtime.GOOS == "windows",
 		TrafficLightPosition: &mygo.Point{X: 16, Y: 14},
+		Page:                 defaultPageOptions(),
 	})
+	installNativeContextMenuGuard(win)
 
 	a.mu.Lock()
 	a.storeWin = win

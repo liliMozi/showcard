@@ -354,8 +354,8 @@ html, body { margin: 0; padding: 0; background: transparent; }
   backdrop-filter: blur(8px);
   border-radius: 10px;
   box-shadow: none;
-  opacity: 0;
-  pointer-events: none;
+  opacity: 0.9;
+  pointer-events: auto;
   transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .sc-shell:hover .sc-toolbar,
@@ -834,6 +834,21 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
     }
   };
 ` + dataPersistBinderJS + `
+  document.addEventListener('contextmenu', (ev) => {
+    const t = ev.target;
+    if (t && typeof t.closest === 'function' && t.closest('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;
+    ev.preventDefault();
+    if (isEmbedded) {
+      try {
+        window.parent.postMessage({
+          __showcardFrame: true,
+          cardId: META.cardId,
+          action: 'contextmenu',
+          payload: { clientX: ev.clientX, clientY: ev.clientY }
+        }, '*');
+      } catch (_) {}
+    }
+  }, true);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => bindDataPersist(document));
   } else {
@@ -878,6 +893,11 @@ func previewBridgeScript(sampleState map[string]any) string {
     async capabilities() { return { ok: true, result: { environment: 'standalone', capabilities: { state: 'local_fallback', invoke: 'requires_host', emit: 'requires_host' } } }; }
   };
 ` + dataPersistBinderJS + `
+  document.addEventListener('contextmenu', (ev) => {
+    const t = ev.target;
+    if (t && typeof t.closest === 'function' && t.closest('input, textarea, [contenteditable="true"], [contenteditable=""]')) return;
+    ev.preventDefault();
+  }, true);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => bindDataPersist(document));
   } else {
@@ -962,7 +982,7 @@ func BuildDetachedCardHTML(card CardSnapshot, apiBase string) string {
 ` + HanaThemeCSS + `
 html, body { margin: 0; padding: 0; height: 100%; background: var(--bg-card); color: var(--text); }
 body { display: flex; flex-direction: column; overflow: auto; }
-.sc-viewport-body { flex: 1; min-height: 0; padding: 22px 24px 28px 24px; max-width: 780px; width: 100%; margin: 0 auto; }
+.sc-viewport-body { flex: 1; min-height: 0; padding: 32px 24px 28px 24px; max-width: 780px; width: 100%; margin: 0 auto; }
 </style>
 ` + bridge + `
 </head>
