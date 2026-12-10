@@ -266,7 +266,7 @@ func (m *nativeTrayModel) view(opts nativeTrayViewOpts) func() {
 						})
 				}
 
-				menuRow(0, "打开桌面", func() {
+				menuRow(0, "无限黑板", func() {
 					if m.onOpenBoard != nil {
 						m.onOpenBoard()
 					}

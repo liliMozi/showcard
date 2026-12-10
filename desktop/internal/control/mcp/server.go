@@ -42,8 +42,21 @@ type Server struct {
 	in         io.Reader
 	out        io.Writer
 	outMu      sync.Mutex
+	mu         sync.RWMutex
 	caller     Caller
 	clientName string
+}
+
+func (s *Server) setClientName(name string) {
+	s.mu.Lock()
+	s.clientName = name
+	s.mu.Unlock()
+}
+
+func (s *Server) getClientName() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.clientName
 }
 
 // New creates a stdio MCP Apps server.
@@ -59,8 +72,12 @@ type rpcRequest struct {
 }
 
 // Serve reads newline-delimited JSON-RPC messages until EOF.
+// Non-initialize requests run concurrently so long-running tool calls (such as click_sequence)
+// never block inline MCP App card_action_poll / card_action_reply or concurrent agent queries.
 func (s *Server) Serve() error {
 	br := bufio.NewReaderSize(s.in, 256*1024)
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
@@ -69,8 +86,14 @@ func (s *Server) Serve() error {
 				var req rpcRequest
 				if jerr := json.Unmarshal([]byte(trimmed), &req); jerr != nil {
 					s.writeError(nil, -32700, "parse error: "+jerr.Error())
-				} else {
+				} else if req.Method == "initialize" {
 					s.handle(req)
+				} else {
+					wg.Add(1)
+					go func(r rpcRequest) {
+						defer wg.Done()
+						s.handle(r)
+					}(req)
 				}
 			}
 		}
@@ -118,7 +141,7 @@ func (s *Server) handle(req rpcRequest) {
 		}
 		_ = json.Unmarshal(req.Params, &p)
 		if p.ClientInfo.Name != "" {
-			s.clientName = p.ClientInfo.Name
+			s.setClientName(p.ClientInfo.Name)
 		}
 		ver := p.ProtocolVersion
 		switch ver {
@@ -136,7 +159,7 @@ func (s *Server) handle(req rpcRequest) {
 				"name":    "showcard",
 				"version": "0.1.0",
 			},
-			"instructions": "When presenting structured comparisons, reading digests, timelines, slide decks (PPT), or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first. For installed official Hana templates (castMode: 'state', e.g. hana-folio-comparison, hana-folio-overview, hana-folio-timeline, hana-folio-slides, hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note), call show_card({ title, recipeId, state }) directly without passing html. To operate a live card (e.g. play melodies/chords on hana-magic-piano, click buttons, type text, or inspect controls), call card_action({ cardId, action: 'describe_elements' }) then card_action({ cardId, action: 'click_sequence', steps: [...] }) or click_element/type_text.",
+			"instructions": "When presenting structured comparisons, reading digests, timelines, slide decks (PPT), or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first. For installed official Hana templates (castMode: 'state', e.g. hana-folio-comparison, hana-folio-overview, hana-folio-timeline, hana-folio-slides, hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note), call show_card({ title, recipeId, state }) directly without passing html (set placeOnBoard: true to dock on the shared Infinity Chalkboard). Call list_board_cards to inspect all live cards on the shared Infinity Chalkboard across agents. To operate any live card (e.g. play melodies/chords or multi-agent duets on hana-magic-piano, click buttons, type text), call card_action({ cardId, action: 'describe_elements', agentName }) then card_action({ cardId, action: 'click_sequence', agentName, startAtUnixMs, steps: [...] }) or click_element/type_text.",
 		})
 
 	case "notifications/initialized", "notifications/cancelled":
@@ -289,8 +312,19 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"structuredContent": sc,
 		}, 0, nil
 
+	case "list_board_cards":
+		status, data, err := s.caller.DoJSON(http.MethodGet, "/api/board/cards", nil)
+		if err != nil || status >= 400 {
+			return nil, 0, fmt.Errorf("failed to list board cards: %v", err)
+		}
+		b, _ := json.MarshalIndent(data, "", "  ")
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": string(b)}},
+			"structuredContent": data,
+		}, 0, nil
+
 	case "show_card":
-		src := s.clientName
+		src := s.getClientName()
 		if src == "" {
 			src = "mcp"
 		}
@@ -300,6 +334,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"state":            args["state"],
 			"preferredWidthPx": args["preferredWidthPx"],
 			"recipeId":         args["recipeId"],
+			"placeOnBoard":     args["placeOnBoard"],
 			"sourceClient":     src,
 		}
 		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards", payload)
@@ -467,11 +502,20 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 				"content": []map[string]any{{"type": "text", "text": "card_action requires cardId and action"}},
 			}, 0, nil
 		}
+		dispatchArgs := make(map[string]any, len(args)+1)
+		for k, v := range args {
+			dispatchArgs[k] = v
+		}
+		if nameStr, _ := dispatchArgs["agentName"].(string); strings.TrimSpace(nameStr) == "" {
+			if cn := s.getClientName(); cn != "" {
+				dispatchArgs["agentName"] = cn
+			}
+		}
 		timeout := 15 * time.Second
 		if actName == "click_sequence" {
 			timeout = 155 * time.Second
 		}
-		status, data, err := s.doJSONTimeout(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/actions/dispatch", args, timeout)
+		status, data, err := s.doJSONTimeout(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/actions/dispatch", dispatchArgs, timeout)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -603,6 +647,14 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
+			"name":        "list_board_cards",
+			"title":       "List Infinity Chalkboard Cards",
+			"description": "List all pages and live Showcards currently on the shared Infinity Chalkboard (无限黑板) and off-board collection, including cardId, title, recipeId, hasLiveSurface, and state. Use this to discover cards created by the user or other Coding Agents so multiple agents can collaborate or play music together.",
+			"annotations": readOnly,
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			"_meta":       map[string]any{"ui": map[string]any{"visibility": []string{"model"}}},
+		},
+		{
 			"name":        "show_card",
 			"title":       "Render Interactive Showcard",
 			"description": "Mint and render an interactive warm-paper Showcard inline in chat and sync it to the local Showcard companion app for same-entity Detach. Pass either recipeId + state (to cast an official installed Hana template directly) or custom html.",
@@ -615,6 +667,7 @@ func toolDefinitions() []map[string]any {
 					"state":            map[string]any{"type": "object", "description": "Initial card state (required for state-driven Hana Folio / Magic Cards templates)"},
 					"preferredWidthPx": map[string]any{"type": "number"},
 					"recipeId":         map[string]any{"type": "string", "description": "Installed recipe ID from list_recipes"},
+					"placeOnBoard":     map[string]any{"type": "boolean", "description": "If true, also dock this card onto the active Infinity Chalkboard page so other agents can discover it via list_board_cards"},
 				},
 				"required":             []string{"title"},
 				"additionalProperties": false,
@@ -735,6 +788,9 @@ func toolDefinitions() []map[string]any {
 					"durationMs":      map[string]any{"type": "number"},
 					"scrollX":         map[string]any{"type": "number"},
 					"scrollY":         map[string]any{"type": "number"},
+					"agentName":       map[string]any{"type": "string", "description": "Display name of the acting agent for colored click ripple & badge attribution (e.g. 'Antigravity', '小花', '湘伦')."},
+					"agentColor":      map[string]any{"type": "string", "description": "Optional hex color override (e.g. '#4E729A') for click ripple & key highlight."},
+					"startAtUnixMs":   map[string]any{"type": "number", "description": "Optional future wall-clock Unix epoch timestamp in ms (up to 30s ahead) to start click_sequence on an exact agreed millisecond across multiple agents."},
 				},
 				"required":             []string{"cardId", "action"},
 				"additionalProperties": false,

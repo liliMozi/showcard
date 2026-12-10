@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -20,24 +21,81 @@ type detachedEntry struct {
 	fullScreen  bool
 }
 
+type hiddenAudioEntry struct {
+	win   *mygo.Window
+	timer *time.Timer
+}
+
 // cardWindowManager owns frameless WebView detached Showcard windows (zero traffic lights, complete Hana 7-btn chrome).
 type cardWindowManager struct {
-	mu       sync.Mutex
-	open     map[string]*detachedEntry
-	app      *App
-	cards    *card.Store
-	settings *settings.Store
-	srv      *server.Server
+	mu          sync.Mutex
+	open        map[string]*detachedEntry
+	hiddenAudio map[string]*hiddenAudioEntry
+	app         *App
+	cards       *card.Store
+	settings    *settings.Store
+	srv         *server.Server
 }
 
 func newCardWindowManager(a *App, cards *card.Store, sets *settings.Store, srv *server.Server) *cardWindowManager {
 	return &cardWindowManager{
-		open:     map[string]*detachedEntry{},
-		app:      a,
-		cards:    cards,
-		settings: sets,
-		srv:      srv,
+		open:        map[string]*detachedEntry{},
+		hiddenAudio: map[string]*hiddenAudioEntry{},
+		app:         a,
+		cards:       cards,
+		settings:    sets,
+		srv:         srv,
 	}
+}
+
+// EnsureHiddenAudio opens an invisible WKWebView (AutoplayAllow) for cardID so inline Electron iframes
+// whose AudioContext is locked by Chromium autoplay policy still play audible sound via CoreAudio.
+func (m *cardWindowManager) EnsureHiddenAudio(cardID string) {
+	c, ok := m.cards.Get(cardID)
+	if !ok {
+		return
+	}
+	m.mu.Lock()
+	if m.open[cardID] != nil {
+		m.mu.Unlock()
+		return
+	}
+	if ent := m.hiddenAudio[cardID]; ent != nil && ent.win != nil {
+		if ent.timer != nil {
+			ent.timer.Reset(45 * time.Second)
+		}
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:  "Showcard Audio",
+		URL:    m.srv.ViewURL(c),
+		Width:  520,
+		Height: 300,
+		Hidden: true,
+		Page:   defaultPageOptions(),
+	})
+
+	ent := &hiddenAudioEntry{win: win}
+	ent.timer = time.AfterFunc(45*time.Second, func() {
+		mygo.RunOnMain(func() {
+			m.mu.Lock()
+			cur := m.hiddenAudio[cardID]
+			if cur == ent {
+				delete(m.hiddenAudio, cardID)
+			}
+			m.mu.Unlock()
+			if cur == ent && ent.win != nil {
+				ent.win.Destroy()
+			}
+		})
+	})
+
+	m.mu.Lock()
+	m.hiddenAudio[cardID] = ent
+	m.mu.Unlock()
 }
 
 // Open creates or focuses the frameless detached WebView window for cardID (must be called on the main thread).
@@ -57,6 +115,15 @@ func (m *cardWindowManager) openCard(cardID string, inactive bool) {
 		return
 	}
 	m.mu.Lock()
+	if ha := m.hiddenAudio[cardID]; ha != nil {
+		if ha.timer != nil {
+			ha.timer.Stop()
+		}
+		delete(m.hiddenAudio, cardID)
+		if ha.win != nil {
+			ha.win.Destroy()
+		}
+	}
 	if existing := m.open[cardID]; existing != nil && existing.win != nil {
 		win := existing.win
 		m.mu.Unlock()
@@ -218,7 +285,7 @@ func (m *cardWindowManager) HandleAction(cardID, action string, _ map[string]any
 	}
 }
 
-// CloseAll destroys all detached card windows cleanly during app quit.
+// CloseAll destroys all detached and hidden audio card windows cleanly during app quit.
 func (m *cardWindowManager) CloseAll() {
 	m.mu.Lock()
 	all := make([]*detachedEntry, 0, len(m.open))
@@ -226,10 +293,23 @@ func (m *cardWindowManager) CloseAll() {
 		all = append(all, ent)
 	}
 	m.open = map[string]*detachedEntry{}
+	hidden := make([]*hiddenAudioEntry, 0, len(m.hiddenAudio))
+	for _, ha := range m.hiddenAudio {
+		if ha.timer != nil {
+			ha.timer.Stop()
+		}
+		hidden = append(hidden, ha)
+	}
+	m.hiddenAudio = map[string]*hiddenAudioEntry{}
 	m.mu.Unlock()
 	for _, ent := range all {
 		if ent.win != nil {
 			ent.win.Destroy()
+		}
+	}
+	for _, ha := range hidden {
+		if ha.win != nil {
+			ha.win.Destroy()
 		}
 	}
 }

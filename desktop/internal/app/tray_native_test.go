@@ -65,7 +65,7 @@ func TestNativeTrayClicks(t *testing.T) {
 	}
 
 	// Row center Y coordinates (topPad + cardPadding(6)):
-	// Row 0 (打开桌面): +14
+	// Row 0 (无限黑板): +14
 	// Row 1 (收藏陈列): +44 (28 + gap 2 + 14)
 	// Sep: +60..+71 (gap 2 + marginY 4 + h 1 + marginY 4 + gap 2 = 13)
 	// Row 2 (配方商店): +85

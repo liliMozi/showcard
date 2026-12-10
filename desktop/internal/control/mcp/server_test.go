@@ -1,11 +1,14 @@
 package mcp
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"showcard-desktop/internal/control/client"
 	"showcard-desktop/internal/core/card"
@@ -75,25 +78,34 @@ func TestMCPServerRoundTripAndRecipeSync(t *testing.T) {
 	if len(lines) != 8 {
 		t.Fatalf("expected 8 responses, got %d:\n%s", len(lines), out.String())
 	}
-	if !strings.Contains(lines[2], CardMIMEType) || !strings.Contains(lines[2], `"prefersBorder":false`) || strings.Contains(lines[2], "聚焦窗口") {
+	byID := map[int]string{}
+	for _, ln := range lines {
+		var env struct {
+			ID int `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(ln), &env); err == nil {
+			byID[env.ID] = ln
+		}
+	}
+	if !strings.Contains(byID[3], CardMIMEType) || !strings.Contains(byID[3], `"prefersBorder":false`) || strings.Contains(byID[3], "聚焦窗口") {
 		t.Fatalf("resources/read v2 missing MCP Apps MIME / prefersBorder:false or contains stale text button")
 	}
-	if !strings.Contains(lines[3], LegacyCardResourceURI) || !strings.Contains(lines[3], CardMIMEType) {
-		t.Fatalf("resources/read legacy URI failed: %s", lines[3])
+	if !strings.Contains(byID[31], LegacyCardResourceURI) || !strings.Contains(byID[31], CardMIMEType) {
+		t.Fatalf("resources/read legacy URI failed: %s", byID[31])
 	}
-	if !strings.Contains(lines[4], "decision-matrix") || !strings.Contains(lines[4], "hana-folio-comparison") {
+	if !strings.Contains(byID[4], "decision-matrix") || !strings.Contains(byID[4], "hana-folio-comparison") {
 		t.Fatalf("list_recipes did not include installed recipes")
 	}
-	if strings.Contains(lines[4], "templateHtml") || len(lines[4]) > 8192 {
-		t.Fatalf("list_recipes should stay compact without templateHtml, got len=%d", len(lines[4]))
+	if strings.Contains(byID[4], "templateHtml") || len(byID[4]) > 8192 {
+		t.Fatalf("list_recipes should stay compact without templateHtml, got len=%d", len(byID[4]))
 	}
-	if !strings.Contains(lines[5], "card-") || !strings.Contains(lines[5], CardResourceURI) {
-		t.Fatalf("show_card response missing cardId or v2 resourceUri: %s", lines[5])
+	if !strings.Contains(byID[5], "card-") || !strings.Contains(byID[5], CardResourceURI) {
+		t.Fatalf("show_card response missing cardId or v2 resourceUri: %s", byID[5])
 	}
-	if strings.Contains(lines[6], "<!DOCTYPE html>") || !strings.Contains(lines[6], "do NOT pass") {
+	if strings.Contains(byID[6], "<!DOCTYPE html>") || !strings.Contains(byID[6], "do NOT pass") {
 		t.Fatalf("get_card_recipe for state-driven template should omit raw template HTML")
 	}
-	if !strings.Contains(lines[7], "card-") || !strings.Contains(lines[7], "pc-root") {
+	if !strings.Contains(byID[7], "card-") || !strings.Contains(byID[7], "pc-root") {
 		t.Fatalf("state-driven show_card did not mint official hana-folio-comparison template")
 	}
 
@@ -118,5 +130,101 @@ func TestMCPServerRoundTripAndRecipeSync(t *testing.T) {
 	forkLines := strings.Split(strings.TrimSpace(forkOut.String()), "\n")
 	if len(forkLines) != 2 || !strings.Contains(forkLines[0], "Forked ") || !strings.Contains(forkLines[1], "Forked ") {
 		t.Fatalf("expected both card_fork_to_board and card_pin_fork to fork to Chalkboard: %s", forkOut.String())
+	}
+}
+
+func TestConcurrentCardActionAndInlinePollReply(t *testing.T) {
+	dir := t.TempDir()
+	cards, _ := card.Open(filepath.Join(dir, "cards.json"))
+	recipes, _ := recipe.Open(filepath.Join(dir, "recipes.json"))
+	sets, _ := settings.Open(filepath.Join(dir, "settings.json"))
+
+	srv, err := server.Start(server.Options{
+		DataDir:  dir,
+		Cards:    cards,
+		Recipes:  recipes,
+		Settings: sets,
+		HostsEnv: hosts.Env{HomeDir: t.TempDir(), DataDir: dir, ExePath: "/bin/showcard-desktop"},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Close()
+
+	minted, err := cards.Mint(card.MintInput{Title: "共享钢琴", HTML: "<button>C4</button>"})
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	mcpSrv := New(inR, outW, client.New(dir, ""))
+	done := make(chan error, 1)
+	go func() {
+		done <- mcpSrv.Serve()
+		_ = outW.Close()
+	}()
+
+	send := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = inW.Write(append(b, '\n'))
+	}
+
+	resCh := make(chan map[string]any, 16)
+	go func() {
+		sc := bufio.NewScanner(outR)
+		sc.Buffer(make([]byte, 64*1024), 1024*1024)
+		for sc.Scan() {
+			var m map[string]any
+			if json.Unmarshal(sc.Bytes(), &m) == nil {
+				resCh <- m
+			}
+		}
+	}()
+
+	// 1. Initialize
+	send(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": map[string]any{"protocolVersion": "2025-06-18", "clientInfo": map[string]any{"name": "antigravity"}}})
+	<-resCh
+
+	// 2. Start inline card_action_poll AND model card_action simultaneously on the SAME stdio stream!
+	send(map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{"name": "card_action_poll", "arguments": map[string]any{"cardId": minted.ID, "clientId": "inline-1", "waitMs": 2000}}})
+	time.Sleep(40 * time.Millisecond)
+	send(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{"name": "card_action", "arguments": map[string]any{"cardId": minted.ID, "action": "describe_elements", "agentName": "Antigravity"}}})
+
+	// 3. Receive poll result (id=2) while id=3 is still in-flight, then reply with id=4!
+	var gotActionResp bool
+	deadline := time.After(4 * time.Second)
+	for !gotActionResp {
+		select {
+		case msg := <-resCh:
+			id := int(msg["id"].(float64))
+			if id == 2 {
+				res := msg["result"].(map[string]any)
+				sc := res["structuredContent"].(map[string]any)
+				req := sc["request"].(map[string]any)
+				reqID := req["requestId"].(string)
+				send(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": map[string]any{
+					"name": "card_action_reply",
+					"arguments": map[string]any{
+						"cardId":    minted.ID,
+						"requestId": reqID,
+						"ok":        true,
+						"result":    map[string]any{"count": 25, "audioLocked": true},
+					},
+				}})
+			} else if id == 3 {
+				res := msg["result"].(map[string]any)
+				if res["isError"] == true {
+					t.Fatalf("card_action returned error: %v", res)
+				}
+				gotActionResp = true
+			}
+		case <-deadline:
+			t.Fatal("deadlock: concurrent card_action and inline card_action_poll/reply timed out")
+		}
+	}
+	_ = inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("Serve error: %v", err)
 	}
 }

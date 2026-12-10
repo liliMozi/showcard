@@ -575,7 +575,7 @@ html[data-theme="dark"] .sc-fold-fade {
   }
 ` + dataPersistBinderJS + `
 ` + UIActionEngineJS + `
-  const runUiAction = window.__showcardCreateUiActionRunner(() => mountEl);
+  const runUiAction = window.__showcardCreateUiActionRunner(() => (mountEl.querySelector('.sc-author-root') || mountEl));
   const pollClientId = 'mcp-' + Math.random().toString(36).slice(2, 10);
   let actionPollStarted = false;
   async function pollActionsLoop() {
@@ -590,8 +590,11 @@ html[data-theme="dark"] .sc-fold-fade {
       const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 2400 }, 10000);
       if (res && res.ok && res.result && res.result.pending && res.result.request) {
         const req = res.result.request;
-        const out = await runUiAction(req);
-        await callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000);
+        // Run asynchronously so concurrent agents (e.g. four-hands piano duet) never block each other!
+        void Promise.resolve(runUiAction(req)).then((out) =>
+          callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000)
+        ).catch(() => {});
+        await new Promise((r) => setTimeout(r, 20));
         continue;
       }
       if (!res || !res.ok) {
@@ -1051,33 +1054,6 @@ if (!window.card) {
       }
     };
 ` + dataPersistBinderJS + `
-` + UIActionEngineJS + `
-  const runUiAction = window.__showcardCreateUiActionRunner(() => mountEl);
-  const pollClientId = 'mcp-' + Math.random().toString(36).slice(2, 10);
-  let actionPollStarted = false;
-  async function pollActionsLoop() {
-    if (actionPollStarted) return;
-    actionPollStarted = true;
-    while (true) {
-      if (!currentCard || !currentCard.cardId || document.visibilityState === 'hidden') {
-        await new Promise((r) => setTimeout(r, 400));
-        continue;
-      }
-      const cid = currentCard.cardId;
-      const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 2400 }, 10000);
-      if (res && res.ok && res.result && res.result.pending && res.result.request) {
-        const req = res.result.request;
-        const out = await runUiAction(req);
-        await callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000);
-        continue;
-      }
-      if (!res || !res.ok) {
-        await new Promise((r) => setTimeout(r, 2500));
-      } else {
-        await new Promise((r) => setTimeout(r, 40));
-      }
-    }
-  }
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => bindDataPersist(document));
     } else {
@@ -1492,33 +1468,6 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
     async capabilities() { return { ok: true, result: { environment: 'host', capabilities: { state: 'available', invoke: 'requires_host', emit: 'requires_host' } } }; }
   };
 ` + dataPersistBinderJS + `
-` + UIActionEngineJS + `
-  const runUiAction = window.__showcardCreateUiActionRunner(() => mountEl);
-  const pollClientId = 'mcp-' + Math.random().toString(36).slice(2, 10);
-  let actionPollStarted = false;
-  async function pollActionsLoop() {
-    if (actionPollStarted) return;
-    actionPollStarted = true;
-    while (true) {
-      if (!currentCard || !currentCard.cardId || document.visibilityState === 'hidden') {
-        await new Promise((r) => setTimeout(r, 400));
-        continue;
-      }
-      const cid = currentCard.cardId;
-      const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 2400 }, 10000);
-      if (res && res.ok && res.result && res.result.pending && res.result.request) {
-        const req = res.result.request;
-        const out = await runUiAction(req);
-        await callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000);
-        continue;
-      }
-      if (!res || !res.ok) {
-        await new Promise((r) => setTimeout(r, 2500));
-      } else {
-        await new Promise((r) => setTimeout(r, 40));
-      }
-    }
-  }
   window.addEventListener('openai:set_globals', (ev) => {
     const ws = ev && ev.detail && ev.detail.globals && ev.detail.globals.widgetState;
     const saved = ws && (ws.privateContent || ws.modelContent || ws);

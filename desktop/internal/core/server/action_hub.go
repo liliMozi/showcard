@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 )
@@ -12,28 +13,45 @@ import (
 // ErrNoCardSurface indicates no live inline or desktop WebView surface claimed the action.
 var ErrNoCardSurface = errors.New("no live card surface available for action")
 
-// ActionHub routes live UI actions (describe_elements, click_sequence, etc.) from MCP/HTTP callers
-// to any active inline poller (Antigravity, DSH, Codex MCP Apps) or desktop SSE subscriber
-// (Chalkboard slots & Detached windows), resolving on the first reply.
+const (
+	pollClientTTL      = 10 * time.Second
+	maxPollClientQueue = 32
+)
+
+type pollClient struct {
+	waiter   chan map[string]any
+	queue    []map[string]any
+	lastSeen time.Time
+}
+
+// ActionHub routes live UI actions (describe_elements, click_sequence, type_text, etc.) from MCP/HTTP callers
+// to every active inline poller (per-clientID fan-out so multiple open chat frames never steal from each other)
+// and every desktop SSE subscriber (Infinity Chalkboard slots, Detached windows, hidden audio companions),
+// resolving each request on the first arriving response.
 type ActionHub struct {
-	mu            sync.Mutex
-	pollWaiters   map[string]map[chan map[string]any]struct{}
-	pollQueue     map[string][]map[string]any
-	lastPollAt    map[string]time.Time
-	sseSubs       map[string]map[chan map[string]any]struct{}
-	surfaceNotify map[string]map[chan struct{}]struct{}
-	pending       map[string]chan map[string]any
+	mu                sync.Mutex
+	pollClients       map[string]map[string]*pollClient
+	sseSubs           map[string]map[chan map[string]any]struct{}
+	surfaceNotify     map[string]map[chan struct{}]struct{}
+	sseNotify         map[string]map[chan struct{}]struct{}
+	inlineAudioLocked map[string]bool
+	pending           map[string]pendingEntry
+}
+
+type pendingEntry struct {
+	cardID string
+	ch     chan map[string]any
 }
 
 // NewActionHub constructs an empty ActionHub.
 func NewActionHub() *ActionHub {
 	return &ActionHub{
-		pollWaiters:   map[string]map[chan map[string]any]struct{}{},
-		pollQueue:     map[string][]map[string]any{},
-		lastPollAt:    map[string]time.Time{},
-		sseSubs:       map[string]map[chan map[string]any]struct{}{},
-		surfaceNotify: map[string]map[chan struct{}]struct{}{},
-		pending:       map[string]chan map[string]any{},
+		pollClients:       map[string]map[string]*pollClient{},
+		sseSubs:           map[string]map[chan map[string]any]struct{}{},
+		surfaceNotify:     map[string]map[chan struct{}]struct{}{},
+		sseNotify:         map[string]map[chan struct{}]struct{}{},
+		inlineAudioLocked: map[string]bool{},
+		pending:           map[string]pendingEntry{},
 	}
 }
 
@@ -52,15 +70,40 @@ func (h *ActionHub) notifySurfaceLocked(cardID string) {
 	}
 }
 
+func (h *ActionHub) notifySSELocked(cardID string) {
+	for ch := range h.sseNotify[cardID] {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (h *ActionHub) prunePollClientsLocked(cardID string, now time.Time) {
+	clients := h.pollClients[cardID]
+	if len(clients) == 0 {
+		return
+	}
+	for id, cl := range clients {
+		if cl.waiter == nil && now.Sub(cl.lastSeen) > pollClientTTL {
+			delete(clients, id)
+		}
+	}
+	if len(clients) == 0 {
+		delete(h.pollClients, cardID)
+	}
+}
+
 // SubscribeSSE registers a desktop WebView SSE listener for live ui_action events on cardID.
 func (h *ActionHub) SubscribeSSE(cardID string) (<-chan map[string]any, func()) {
-	ch := make(chan map[string]any, 8)
+	ch := make(chan map[string]any, 16)
 	h.mu.Lock()
 	if h.sseSubs[cardID] == nil {
 		h.sseSubs[cardID] = map[chan map[string]any]struct{}{}
 	}
 	h.sseSubs[cardID][ch] = struct{}{}
 	h.notifySurfaceLocked(cardID)
+	h.notifySSELocked(cardID)
 	h.mu.Unlock()
 	return ch, func() {
 		h.mu.Lock()
@@ -74,7 +117,58 @@ func (h *ActionHub) SubscribeSSE(cardID string) (<-chan map[string]any, func()) 
 	}
 }
 
-// HasActiveSurface reports whether cardID has either a recent inline poller or an open SSE subscriber.
+// HasSSESurface reports whether cardID currently has at least one connected desktop/direct SSE surface.
+func (h *ActionHub) HasSSESurface(cardID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.sseSubs[cardID]) > 0
+}
+
+// IsInlineAudioLocked reports whether the most recent inline frame report indicated Chromium autoplay lock.
+func (h *ActionHub) IsInlineAudioLocked(cardID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.inlineAudioLocked[cardID]
+}
+
+// WaitForSSESurface waits up to maxWait for an SSE surface (such as the hidden WKWebView audio companion) to connect.
+func (h *ActionHub) WaitForSSESurface(ctx context.Context, cardID string, maxWait time.Duration) bool {
+	h.mu.Lock()
+	if len(h.sseSubs[cardID]) > 0 {
+		h.mu.Unlock()
+		return true
+	}
+	ch := make(chan struct{}, 1)
+	if h.sseNotify[cardID] == nil {
+		h.sseNotify[cardID] = map[chan struct{}]struct{}{}
+	}
+	h.sseNotify[cardID][ch] = struct{}{}
+	h.mu.Unlock()
+
+	defer func() {
+		h.mu.Lock()
+		if m := h.sseNotify[cardID]; m != nil {
+			delete(m, ch)
+			if len(m) == 0 {
+				delete(h.sseNotify, cardID)
+			}
+		}
+		h.mu.Unlock()
+	}()
+
+	timer := time.NewTimer(maxWait)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return true
+	case <-timer.C:
+		return h.HasSSESurface(cardID)
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// HasActiveSurface reports whether cardID has either an active inline poller or an open SSE subscriber.
 func (h *ActionHub) HasActiveSurface(cardID string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -82,13 +176,12 @@ func (h *ActionHub) HasActiveSurface(cardID string) bool {
 }
 
 func (h *ActionHub) hasActiveSurfaceLocked(cardID string) bool {
-	if len(h.sseSubs[cardID]) > 0 || len(h.pollWaiters[cardID]) > 0 {
+	if len(h.sseSubs[cardID]) > 0 {
 		return true
 	}
-	if ts, ok := h.lastPollAt[cardID]; ok && time.Since(ts) < 6*time.Second {
-		return true
-	}
-	return false
+	now := time.Now()
+	h.prunePollClientsLocked(cardID, now)
+	return len(h.pollClients[cardID]) > 0
 }
 
 func (h *ActionHub) waitForSurface(ctx context.Context, cardID string, maxWait time.Duration) bool {
@@ -127,40 +220,50 @@ func (h *ActionHub) waitForSurface(ctx context.Context, cardID string, maxWait t
 	}
 }
 
-// Poll waits up to wait for an incoming ui_action request targeting cardID (used by inline chat frames).
-func (h *ActionHub) Poll(ctx context.Context, cardID string, wait time.Duration) (map[string]any, bool) {
+// Poll waits up to wait for an incoming ui_action request targeting cardID for a specific inline clientID.
+func (h *ActionHub) Poll(ctx context.Context, cardID, clientID string, wait time.Duration) (map[string]any, bool) {
 	if wait < 100*time.Millisecond {
 		wait = 100 * time.Millisecond
 	}
 	if wait > 3*time.Second {
 		wait = 3 * time.Second
 	}
+	clientID = strings.TrimSpace(clientID)
+	if clientID == "" {
+		clientID = "default"
+	}
 
+	now := time.Now()
 	h.mu.Lock()
-	h.lastPollAt[cardID] = time.Now()
+	h.prunePollClientsLocked(cardID, now)
+	if h.pollClients[cardID] == nil {
+		h.pollClients[cardID] = map[string]*pollClient{}
+	}
+	cl := h.pollClients[cardID][clientID]
+	if cl == nil {
+		cl = &pollClient{}
+		h.pollClients[cardID][clientID] = cl
+	}
+	cl.lastSeen = now
 	h.notifySurfaceLocked(cardID)
-	if q := h.pollQueue[cardID]; len(q) > 0 {
-		req := q[0]
-		h.pollQueue[cardID] = q[1:]
-		if len(h.pollQueue[cardID]) == 0 {
-			delete(h.pollQueue, cardID)
-		}
+
+	if len(cl.queue) > 0 {
+		req := cl.queue[0]
+		cl.queue = cl.queue[1:]
 		h.mu.Unlock()
 		return req, true
 	}
+
 	ch := make(chan map[string]any, 1)
-	if h.pollWaiters[cardID] == nil {
-		h.pollWaiters[cardID] = map[chan map[string]any]struct{}{}
-	}
-	h.pollWaiters[cardID][ch] = struct{}{}
+	cl.waiter = ch
 	h.mu.Unlock()
 
 	defer func() {
 		h.mu.Lock()
-		if ws := h.pollWaiters[cardID]; ws != nil {
-			delete(ws, ch)
-			if len(ws) == 0 {
-				delete(h.pollWaiters, cardID)
+		if clients := h.pollClients[cardID]; clients != nil {
+			if cur := clients[clientID]; cur == cl && cur.waiter == ch {
+				cur.waiter = nil
+				cur.lastSeen = time.Now()
 			}
 		}
 		h.mu.Unlock()
@@ -184,16 +287,21 @@ func (h *ActionHub) Reply(requestID string, resp map[string]any) bool {
 		return false
 	}
 	h.mu.Lock()
-	ch := h.pending[requestID]
-	if ch != nil {
+	ent, ok := h.pending[requestID]
+	if ok {
 		delete(h.pending, requestID)
+		if resMap, okRes := resp["result"].(map[string]any); okRes {
+			if locked, okLock := resMap["audioLocked"].(bool); okLock {
+				h.inlineAudioLocked[ent.cardID] = locked
+			}
+		}
 	}
 	h.mu.Unlock()
-	if ch == nil {
+	if !ok || ent.ch == nil {
 		return false
 	}
 	select {
-	case ch <- resp:
+	case ent.ch <- resp:
 		return true
 	default:
 		return false
@@ -233,27 +341,28 @@ func (h *ActionHub) Dispatch(
 	req["requestId"] = reqID
 
 	replyCh := make(chan map[string]any, 1)
+	now := time.Now()
 	h.mu.Lock()
-	h.pending[reqID] = replyCh
+	h.pending[reqID] = pendingEntry{cardID: cardID, ch: replyCh}
+	h.prunePollClientsLocked(cardID, now)
 
-	// Deliver to inline pollers (prefer immediate waiter wakeup, else queue if poller seen recently).
-	deliveredPoll := false
-	if waiters := h.pollWaiters[cardID]; len(waiters) > 0 {
-		for w := range waiters {
+	// Fan out to every active inline poller client for cardID.
+	for _, cl := range h.pollClients[cardID] {
+		if cl.waiter != nil {
 			select {
-			case w <- req:
-				deliveredPoll = true
+			case cl.waiter <- req:
+				cl.waiter = nil
+				cl.lastSeen = now
+				continue
 			default:
 			}
 		}
-	}
-	if !deliveredPoll {
-		if ts, ok := h.lastPollAt[cardID]; ok && time.Since(ts) < 6*time.Second {
-			h.pollQueue[cardID] = append(h.pollQueue[cardID], req)
+		if len(cl.queue) < maxPollClientQueue {
+			cl.queue = append(cl.queue, req)
 		}
 	}
 
-	// Broadcast to any open desktop SSE subscribers (Detached windows & Chalkboard slots).
+	// Broadcast to any open desktop SSE subscribers (Detached windows, Chalkboard slots, hidden audio).
 	for sub := range h.sseSubs[cardID] {
 		select {
 		case sub <- req:

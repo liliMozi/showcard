@@ -59,9 +59,10 @@ When the user asks for a visual summary card, comparison table, timeline, PPT sl
 5. **Inline card actions (` + "`弹出`" + ` & ` + "`收到黑板`" + `)**:
    - Call ` + "`card_detach({ cardId })`" + ` when the user asks to pop a card out into a standalone desktop window.
    - Call ` + "`card_fork_to_board({ cardId })`" + ` when the user asks to fork a card instance onto their Showcard desktop Chalkboard.
-6. **Live card operation (` + "`card_action`" + ` — play piano, click controls, fill inputs)**:
-   - Call ` + "`card_action({ cardId, action: \"describe_elements\" })`" + ` first to read visible interactive controls and their ` + "`elementId`" + `s (on ` + "`hana-magic-piano`" + `, every key reports its ` + "`label`" + ` like ` + "`C4`" + `–` + "`C6`" + ` and ` + "`midi`" + ` ` + "`60`" + `–` + "`84`" + `).
-   - Call ` + "`card_action({ cardId, action: \"click_sequence\", steps: [{ elementIds: [...], atMs, holdMs }, ...] })`" + ` to play melodies and polyphonic chords directly on the piano card, or ` + "`click_element`" + ` / ` + "`type_text`" + ` / ` + "`drag_element`" + ` / ` + "`press_key`" + ` on any interactive card.
+6. **Shared Chalkboard & Live card operation (` + "`list_board_cards`" + ` & ` + "`card_action`" + `)**:
+   - Call ` + "`list_board_cards`" + ` to inspect all live cards currently docked on the shared Infinity Chalkboard (无限黑板) across agents, or pass ` + "`placeOnBoard: true`" + ` to ` + "`show_card`" + `.
+   - Call ` + "`card_action({ cardId, action: \"describe_elements\", agentName })`" + ` first to read visible interactive controls and their ` + "`elementId`" + `s (on ` + "`hana-magic-piano`" + `, every key reports its ` + "`label`" + ` like ` + "`C4`" + `–` + "`C6`" + ` and ` + "`midi`" + ` ` + "`60`" + `–` + "`84`" + `).
+   - Call ` + "`card_action({ cardId, action: \"click_sequence\", agentName, startAtUnixMs, steps: [{ elementIds: [...], atMs, holdMs }, ...] })`" + ` to play melodies, polyphonic chords, or synchronized multi-agent duets directly on the piano card (each agent gets a distinct colored ripple), or ` + "`click_element`" + ` / ` + "`type_text`" + ` / ` + "`drag_element`" + ` / ` + "`press_key`" + ` on any interactive card.
 `
 
 const antigravityUIMockupSkillMD = `---

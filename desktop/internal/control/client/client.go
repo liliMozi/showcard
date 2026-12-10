@@ -28,7 +28,13 @@ func New(dataDir, exePath string) *Client {
 	return &Client{
 		DataDir: dataDir,
 		ExePath: exePath,
-		httpCli: &http.Client{},
+		httpCli: &http.Client{
+			Transport: &http.Transport{
+				MaxIdleConns:        64,
+				MaxIdleConnsPerHost: 32,
+				IdleConnTimeout:     60 * time.Second,
+			},
+		},
 	}
 }
 
@@ -90,22 +96,47 @@ func (c *Client) EnsureRunning() (string, server.DaemonInfo, error) {
 	if err := os.MkdirAll(c.DataDir, 0o755); err != nil {
 		return "", server.DaemonInfo{}, err
 	}
-	cmd := exec.Command(exe, "ctl", "serve")
-	cmd.Env = append(os.Environ(), "SHOWCARD_DATA_DIR="+c.DataDir)
-	cmd.Stdin = nil
-	cmd.Stdout = nil
-	cmd.Stderr = nil
-	if err := cmd.Start(); err != nil {
-		return "", server.DaemonInfo{}, fmt.Errorf("spawn daemon: %w", err)
-	}
-	_ = cmd.Process.Release()
 
-	deadline := time.Now().Add(4 * time.Second)
+	// Single-instance cold-start lock prevents N concurrent Coding Agents from spawning N daemons.
+	lockPath := filepath.Join(c.DataDir, "daemon.spawn.lock")
+	acquired := false
+	for tries := 0; tries < 2; tries++ {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			_ = f.Close()
+			acquired = true
+			break
+		}
+		if fi, statErr := os.Stat(lockPath); statErr == nil && time.Since(fi.ModTime()) > 6*time.Second {
+			_ = os.Remove(lockPath)
+			continue
+		}
+		break
+	}
+	if acquired {
+		defer os.Remove(lockPath)
+		// Re-check once after acquiring lock in case a peer just finished booting.
+		if base, info, ok := c.CheckAlive(); ok {
+			return base, info, nil
+		}
+		cmd := exec.Command(exe, "ctl", "serve")
+		cmd.Env = append(os.Environ(), "SHOWCARD_DATA_DIR="+c.DataDir)
+		cmd.Stdin = nil
+		cmd.Stdout = nil
+		cmd.Stderr = nil
+		if err := cmd.Start(); err != nil {
+			return "", server.DaemonInfo{}, fmt.Errorf("spawn daemon: %w", err)
+		}
+		_ = cmd.Process.Release()
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if base, info, ok := c.CheckAlive(); ok {
 			return base, info, nil
 		}
-		time.Sleep(80 * time.Millisecond)
+		time.Sleep(60 * time.Millisecond)
 	}
 	return "", server.DaemonInfo{}, errors.New("timed out waiting for showcard daemon")
 }
@@ -132,7 +163,7 @@ func (c *Client) DoJSONTimeout(method, path string, reqBody any, timeout time.Du
 
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
-		base, _, err := c.EnsureRunning()
+		base, info, err := c.EnsureRunning()
 		if err != nil {
 			return 0, nil, err
 		}
@@ -145,6 +176,9 @@ func (c *Client) DoJSONTimeout(method, path string, reqBody any, timeout time.Du
 		if err != nil {
 			cancel()
 			return 0, nil, err
+		}
+		if info.Token != "" {
+			req.Header.Set("X-Showcard-Token", info.Token)
 		}
 		if payloadBytes != nil {
 			req.Header.Set("Content-Type", "application/json")

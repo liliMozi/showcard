@@ -135,6 +135,9 @@ func Start(dataDir, exePath string) (*App, error) {
 		OnEnsureCardSurface: func(cardID string) {
 			mygo.RunOnMain(func() { a.cardWins.OpenInactive(cardID) })
 		},
+		OnEnsureAudioSurface: func(cardID string) {
+			mygo.RunOnMain(func() { a.cardWins.EnsureHiddenAudio(cardID) })
+		},
 		OnCopyText: func(text string) error {
 			mygo.RunOnMain(func() { mygo.Clipboard.WriteText(text) })
 			return nil

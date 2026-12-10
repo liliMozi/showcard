@@ -48,9 +48,10 @@ type Options struct {
 	OnShutdown     func()
 	OnOpenStore    func(tab string)
 	OnFocusBoard   func()
-	OnWindowAction      func(cardID, action string, payload map[string]any) (map[string]any, error)
-	OnEnsureCardSurface func(cardID string)
-	OnCopyText          func(text string) error
+	OnWindowAction       func(cardID, action string, payload map[string]any) (map[string]any, error)
+	OnEnsureCardSurface  func(cardID string)
+	OnEnsureAudioSurface func(cardID string)
+	OnCopyText           func(text string) error
 	SystemDark     func() bool
 }
 
@@ -191,6 +192,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/shutdown", s.handleShutdown)
 	mux.HandleFunc("/api/board", s.handleBoard)
+	mux.HandleFunc("/api/board/cards", s.handleBoardCards)
 	mux.HandleFunc("/api/board/", s.handleBoardSub)
 	mux.HandleFunc("/api/cards", s.handleCards)
 	mux.HandleFunc("/api/cards/", s.handleCardByID)
@@ -264,6 +266,7 @@ func (s *Server) handleCards(w http.ResponseWriter, r *http.Request) {
 			PreferredWidthPx int            `json:"preferredWidthPx"`
 			SourceClient     string         `json:"sourceClient"`
 			RecipeID         string         `json:"recipeId"`
+			PlaceOnBoard     bool           `json:"placeOnBoard"`
 		}
 		if err := decodeJSON(r, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -300,6 +303,9 @@ func (s *Server) handleCards(w http.ResponseWriter, r *http.Request) {
 			writeCardErr(w, err)
 			return
 		}
+		if req.PlaceOnBoard && s.opts.Board != nil {
+			_, _ = s.opts.Board.AddCardToPage("", c.ID)
+		}
 		vizPath := s.writeVisualizePreview(c)
 		s.NotifyBoardChange()
 		writeJSON(w, http.StatusCreated, map[string]any{
@@ -307,6 +313,7 @@ func (s *Server) handleCards(w http.ResponseWriter, r *http.Request) {
 			"card":          c,
 			"viewUrl":       s.ViewURL(c),
 			"visualizePath": vizPath,
+			"placedOnBoard": req.PlaceOnBoard,
 		})
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
@@ -584,6 +591,10 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
+			if actName == "click_sequence" && !s.actions.HasSSESurface(cardID) && s.actions.IsInlineAudioLocked(cardID) && s.opts.OnEnsureAudioSurface != nil {
+				s.opts.OnEnsureAudioSurface(cardID)
+				s.actions.WaitForSSESurface(ctx, cardID, 1500*time.Millisecond)
+			}
 			resp, err := s.actions.Dispatch(ctx, cardID, payload, s.opts.OnEnsureCardSurface)
 			if err != nil {
 				status := http.StatusGatewayTimeout
@@ -613,7 +624,8 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 					wait = time.Duration(ms) * time.Millisecond
 				}
 			}
-			req, has := s.actions.Poll(r.Context(), cardID, wait)
+			clientID := r.URL.Query().Get("clientId")
+			req, has := s.actions.Poll(r.Context(), cardID, clientID, wait)
 			out := map[string]any{"ok": true, "pending": has}
 			if has {
 				out["request"] = req
@@ -816,6 +828,82 @@ func (s *Server) handleRecipePreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(doc))
+}
+
+func collectLayoutCardIDs(n *board.LayoutNode, seen map[string]bool, out *[]string) {
+	if n == nil {
+		return
+	}
+	for _, cid := range n.CardIDs {
+		if cid != "" && !seen[cid] {
+			seen[cid] = true
+			*out = append(*out, cid)
+		}
+	}
+	for _, ch := range n.Children {
+		collectLayoutCardIDs(ch, seen, out)
+	}
+}
+
+func (s *Server) handleBoardCards(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	allCards := s.opts.Cards.List()
+	cardMap := make(map[string]card.Card, len(allCards))
+	for _, c := range allCards {
+		cardMap[c.ID] = c
+	}
+	summarize := func(c card.Card) map[string]any {
+		return map[string]any{
+			"cardId":         c.ID,
+			"title":          c.Title,
+			"recipeId":       c.RecipeID,
+			"pinned":         c.Pinned,
+			"detached":       c.Detached,
+			"sourceClient":   c.SourceClient,
+			"hasLiveSurface": s.actions.HasActiveSurface(c.ID),
+			"stateRevision":  c.StateRevision,
+			"state":          c.State,
+			"viewUrl":        s.ViewURL(c),
+			"updatedAt":      c.UpdatedAt,
+		}
+	}
+
+	doc := s.opts.Board.Get()
+	onBoard := map[string]bool{}
+	pagesOut := make([]map[string]any, 0, len(doc.Pages))
+	for _, p := range doc.Pages {
+		var pageCardIDs []string
+		pageSeen := map[string]bool{}
+		collectLayoutCardIDs(p.Root, pageSeen, &pageCardIDs)
+		cardsOut := make([]map[string]any, 0, len(pageCardIDs))
+		for _, cid := range pageCardIDs {
+			onBoard[cid] = true
+			if c, ok := cardMap[cid]; ok {
+				cardsOut = append(cardsOut, summarize(c))
+			}
+		}
+		pagesOut = append(pagesOut, map[string]any{
+			"id":     p.ID,
+			"name":   p.Name,
+			"active": p.ID == doc.ActivePageID,
+			"cards":  cardsOut,
+		})
+	}
+	offBoard := make([]map[string]any, 0)
+	for _, c := range allCards {
+		if !onBoard[c.ID] {
+			offBoard = append(offBoard, summarize(c))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"activePageId":  doc.ActivePageID,
+		"pages":         pagesOut,
+		"offBoardCards": offBoard,
+	})
 }
 
 func decodeJSON(r *http.Request, dst any) error {
