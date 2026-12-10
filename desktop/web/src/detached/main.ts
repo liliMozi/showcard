@@ -1,4 +1,10 @@
-import { applyThemeToDocument, bindCardIframeBridge, LoopbackAdapter, type ShowcardAdapter } from "../core/api";
+import {
+  applyThemeToDocument,
+  bindCardIframeBridge,
+  installAppChromeGuards,
+  LoopbackAdapter,
+  type ShowcardAdapter,
+} from "../core/api";
 import {
   closeIcon,
   dockBackIcon,
@@ -12,6 +18,7 @@ import {
   unpinIcon,
 } from "../core/icons";
 
+installAppChromeGuards();
 const adapter: ShowcardAdapter = new LoopbackAdapter();
 const params = new URLSearchParams(location.search);
 const cardId = params.get("cardId") ?? "";

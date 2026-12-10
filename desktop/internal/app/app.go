@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -28,9 +29,11 @@ type App struct {
 	board    *board.Store
 	recipes  *recipe.Store
 	settings *settings.Store
-	srv      *server.Server
-	cardWins *cardWindowManager
-	tray     *mygo.Tray
+	srv        *server.Server
+	cardWins   *cardWindowManager
+	tray       *mygo.Tray
+	nativeTray *nativeTrayModel
+	flyout     *trayFlyout
 
 	mu       sync.Mutex
 	boardWin *mygo.Window
@@ -103,6 +106,9 @@ func Start(dataDir, exePath string) (*App, error) {
 		srv.NotifyBoardChange()
 		bgHex := shellBackgroundHex(updated.Theme, mygo.Theme.IsDark())
 		mygo.RunOnMain(func() {
+			if a.nativeTray != nil {
+				a.nativeTray.syncFromApp(a)
+			}
 			a.mu.Lock()
 			bw := a.boardWin
 			sw := a.storeWin
@@ -126,6 +132,9 @@ func Start(dataDir, exePath string) (*App, error) {
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnActivate(func(_ bool) { a.OpenBoard() })
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		if a.flyout != nil {
+			a.flyout.Quitting(true)
+		}
 		a.mu.Lock()
 		a.quitting = true
 		sw := a.storeWin
@@ -138,26 +147,63 @@ func Start(dataDir, exePath string) (*App, error) {
 		_ = a.srv.Close()
 	})
 
-	// Minimal native system tray menu.
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "打开桌面", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenBoard() }},
-		{Label: "配方商店", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenStore("recipes") }},
-		{Label: "接入与外观…", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenStore("connect") }},
-		mygo.Separator(),
-		{Label: "退出 Showcard", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-	})
+	// Evergarden-style native GPU-drawn mygo/ui tray flyout (zero NSMenu, zero WebView cold start).
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:             "showcard-main",
 		Icon:           buildTrayIconPNG(),
 		IconIsTemplate: true,
 		ToolTip:        "Showcard",
-		Menu:           menu,
 	})
 	if err != nil {
 		_ = srv.Close()
 		return nil, fmt.Errorf("create tray: %w", err)
 	}
 	a.tray = tray
+
+	m := newNativeTrayModel()
+	closeAsync := func() {
+		time.AfterFunc(0, func() {
+			mygo.RunOnMain(func() {
+				if a.flyout != nil && a.flyout.Shown() {
+					a.flyout.Toggle()
+				}
+			})
+		})
+	}
+	m.onOpenBoard = func() {
+		time.AfterFunc(0, func() { mygo.RunOnMain(func() { a.OpenBoardView("chalkboard") }) })
+	}
+	m.onOpenCollection = func() {
+		time.AfterFunc(0, func() { mygo.RunOnMain(func() { a.OpenBoardView("collection") }) })
+	}
+	m.onOpenRecipes = func() {
+		time.AfterFunc(0, func() { mygo.RunOnMain(func() { a.OpenStore("recipes") }) })
+	}
+	m.onOpenConnect = func() {
+		time.AfterFunc(0, func() { mygo.RunOnMain(func() { a.OpenStore("connect") }) })
+	}
+	m.onQuit = func() {
+		time.AfterFunc(0, func() { mygo.RunOnMain(func() { mygo.App.Quit() }) })
+	}
+	m.onClose = closeAsync
+	m.syncFromApp(a)
+	a.nativeTray = m
+	a.flyout = &trayFlyout{
+		hooks: trayFlyoutHooks{
+			create: func() trayFlyoutWindow {
+				m.syncFromApp(a)
+				return newNativeTrayFlyoutWindow(tray, m)
+			},
+			opening: func() {
+				m.syncFromApp(a)
+			},
+			after: func(_ time.Duration, fn func()) {
+				time.AfterFunc(0, func() { mygo.RunOnMain(fn) })
+			},
+		},
+	}
+	tray.OnClick(func() { a.flyout.Toggle() })
+	tray.OnRightClick(func() { a.flyout.Toggle() })
 
 	// Restore kept/pinned cards if enabled, then open main Chalkboard window.
 	if sets.Get().RestorePinnedOnLaunch {
@@ -173,6 +219,15 @@ func Start(dataDir, exePath string) (*App, error) {
 
 // OpenBoard opens or focuses the pure-WebView Chalkboard main window.
 func (a *App) OpenBoard() {
+	a.OpenBoardView("chalkboard")
+}
+
+// OpenBoardView opens or focuses the main window on either "chalkboard" or "collection".
+func (a *App) OpenBoardView(view string) {
+	if view != "collection" {
+		view = "chalkboard"
+	}
+
 	a.mu.Lock()
 	win := a.boardWin
 	a.mu.Unlock()
@@ -182,6 +237,9 @@ func (a *App) OpenBoard() {
 		win.Restore()
 		win.Show()
 		win.Focus()
+		go func() {
+			_, _ = win.Page().Eval(fmt.Sprintf("window.__showcardSetView && window.__showcardSetView(%q)", view))
+		}()
 		return
 	}
 
@@ -189,9 +247,14 @@ func (a *App) OpenBoard() {
 	st := a.settings.Get()
 	bgHex := shellBackgroundHex(st.Theme, mygo.Theme.IsDark())
 
+	var extra url.Values
+	if view == "collection" {
+		extra = url.Values{"view": {"collection"}}
+	}
+
 	createdWin := mygo.NewWindow(mygo.WindowOptions{
 		Title:                "Showcard",
-		URL:                  a.uiPageURL("/ui/board.html", nil),
+		URL:                  a.uiPageURL("/ui/board.html", extra),
 		Width:                1000,
 		Height:               680,
 		MinWidth:             680,

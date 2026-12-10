@@ -1,0 +1,420 @@
+//go:build darwin && !ios
+
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"showcard-desktop/internal/core/board"
+	"showcard-desktop/internal/core/card"
+	"showcard-desktop/internal/core/hosts"
+	"showcard-desktop/internal/core/recipe"
+	"showcard-desktop/internal/core/server"
+	"showcard-desktop/internal/core/settings"
+	"showcard-desktop/internal/webui"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv("SHOWCARD_WKWEBVIEW_E2E") != "1" {
+		os.Exit(0)
+	}
+	mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
+	mygo.App.OnWindowAllClosed(func() {})
+	code := 1
+	mygo.App.WhenReady(func() {
+		go func() {
+			code = m.Run()
+			mygo.App.Quit()
+		}()
+	})
+	if err := mygo.App.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(code)
+}
+
+func evalJSON[T any](t *testing.T, w *mygo.Window, expr string) T {
+	t.Helper()
+	raw, err := w.Page().Eval(expr)
+	if err != nil {
+		t.Fatalf("eval failed: %v\nexpr: %s", err, expr)
+	}
+	s, ok := raw.(string)
+	if !ok {
+		b, _ := json.Marshal(raw)
+		s = string(b)
+	}
+	var out T
+	if err := json.Unmarshal([]byte(s), &out); err != nil {
+		t.Fatalf("unmarshal eval result %q: %v", s, err)
+	}
+	return out
+}
+
+func waitEvalTrue(t *testing.T, w *mygo.Window, expr string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		v, err := w.Page().Eval(expr)
+		if err == nil {
+			if b, ok := v.(bool); ok && b {
+				return
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", expr)
+}
+
+func saveSnap(t *testing.T, w *mygo.Window, name string) ([]byte, image.Image) {
+	t.Helper()
+	data, err := w.CapturePage()
+	if err != nil {
+		t.Fatalf("CapturePage(%s): %v", name, err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("decode PNG(%s): %v", name, err)
+	}
+	if dir := os.Getenv("SHOWCARD_WKWEBVIEW_SNAP_DIR"); dir != "" {
+		_ = os.MkdirAll(dir, 0o755)
+		dst := filepath.Join(dir, name)
+		if err := os.WriteFile(dst, data, 0o644); err != nil {
+			t.Fatalf("write %s: %v", dst, err)
+		}
+		t.Logf("wrote %s (%dx%d)", dst, img.Bounds().Dx(), img.Bounds().Dy())
+	}
+	return data, img
+}
+
+func countDifferingPixels(a, b image.Image) int {
+	ba, bb := a.Bounds(), b.Bounds()
+	w := min(ba.Dx(), bb.Dx())
+	h := min(ba.Dy(), bb.Dy())
+	diff := 0
+	for y := 0; y < h; y += 2 {
+		for x := 0; x < w; x += 2 {
+			r1, g1, b1, _ := a.At(ba.Min.X+x, ba.Min.Y+y).RGBA()
+			r2, g2, b2, _ := b.At(bb.Min.X+x, bb.Min.Y+y).RGBA()
+			if absDiff(r1, r2) > 1200 || absDiff(g1, g2) > 1200 || absDiff(b1, b2) > 1200 {
+				diff++
+			}
+		}
+	}
+	return diff
+}
+
+func absDiff(a, b uint32) uint32 {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}
+
+func isBlankImage(img image.Image) bool {
+	b := img.Bounds()
+	if b.Dx() < 10 || b.Dy() < 10 {
+		return true
+	}
+	r0, g0, b0, a0 := img.At(b.Min.X+10, b.Min.Y+10).RGBA()
+	for y := b.Min.Y; y < b.Max.Y; y += 17 {
+		for x := b.Min.X; x < b.Max.X; x += 17 {
+			r, g, bl, a := img.At(x, y).RGBA()
+			if r != r0 || g != g0 || bl != b0 || a != a0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
+	tmp := t.TempDir()
+	cards, err := card.Open(filepath.Join(tmp, "cards.json"))
+	if err != nil {
+		t.Fatalf("open cards: %v", err)
+	}
+	brd, err := board.Open(filepath.Join(tmp, "board.json"))
+	if err != nil {
+		t.Fatalf("open board: %v", err)
+	}
+	recipes, err := recipe.Open(filepath.Join(tmp, "recipes.json"))
+	if err != nil {
+		t.Fatalf("open recipes: %v", err)
+	}
+	sets, err := settings.Open(filepath.Join(tmp, "settings.json"))
+	if err != nil {
+		t.Fatalf("open settings: %v", err)
+	}
+
+	c1, err := cards.Mint(card.MintInput{
+		Title: "卡片甲 · 左侧测试",
+		HTML:  `<!doctype html><html><body style="margin:0;padding:20px;background:#FCFAF5;font-family:-apple-system,sans-serif;color:#3B3D3F"><h2 style="margin:0 0 8px;color:#537D96">卡片甲</h2><p>这是左侧的展示卡片，拖动顶部标题栏应实时跟手。</p></body></html>`,
+	})
+	if err != nil {
+		t.Fatalf("mint c1: %v", err)
+	}
+	c2, err := cards.Mint(card.MintInput{
+		Title: "卡片乙 · 右侧避让",
+		HTML:  `<!doctype html><html><body style="margin:0;padding:20px;background:#F4F0EA;font-family:-apple-system,sans-serif;color:#3B3D3F"><h2 style="margin:0 0 8px;color:#3F7D58">卡片乙</h2><p>当卡片甲拖过来时，右侧卡片应向左避让让出空位。</p></body></html>`,
+	})
+	if err != nil {
+		t.Fatalf("mint c2: %v", err)
+	}
+	if _, err := cards.Mint(card.MintInput{
+		Title: "卡片丙 · 收藏备用",
+		HTML:  `<!doctype html><html><body style="margin:0;padding:20px;background:#FCFAF5;font-family:-apple-system,sans-serif;color:#3B3D3F"><h2>卡片丙</h2><p>收藏陈列测试卡。</p></body></html>`,
+	}); err != nil {
+		t.Fatalf("mint c3: %v", err)
+	}
+
+	if _, _, err := brd.CreatePage("第 2 页"); err != nil {
+		t.Fatalf("create page: %v", err)
+	}
+	if _, err := brd.SetActivePage("home"); err != nil {
+		t.Fatalf("set active home: %v", err)
+	}
+	if _, err := brd.AddCardToPage("home", c1.ID); err != nil {
+		t.Fatalf("add c1: %v", err)
+	}
+	if _, err := brd.AddCardToPage("home", c2.ID); err != nil {
+		t.Fatalf("add c2: %v", err)
+	}
+
+	srv, err := server.Start(server.Options{
+		DataDir:    tmp,
+		Mode:       "gui",
+		Cards:      cards,
+		Board:      brd,
+		Recipes:    recipes,
+		Settings:   sets,
+		HostsEnv:   hosts.Env{HomeDir: tmp, DataDir: tmp},
+		UIFS:       webui.FS,
+		SystemDark: func() bool { return false },
+	})
+	if err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer func() { _ = srv.Close() }()
+
+	pageURL := srv.UIURL("/ui/board.html") + "?theme=warm-paper"
+
+	// Start with Hidden: true; if macOS throttles rAF or returns blank snapshot on Hidden,
+	// fall back to off-monitor ShowInactive() (zero focus theft, off-screen).
+	w := mygo.NewWindow(mygo.WindowOptions{
+		Title:  "Showcard Offscreen E2E",
+		URL:    pageURL,
+		Width:  1000,
+		Height: 680,
+		Hidden: true,
+	})
+	defer w.Destroy()
+
+	waitEvalTrue(t, w, `document.querySelectorAll('.cb-card-shell[data-card-id]').length === 2`, 8*time.Second)
+
+	// Verify rAF runs and CapturePage produces non-blank pixels.
+	rafRan := false
+	if v, err := w.Page().Eval(`new Promise(r => { let ok = false; requestAnimationFrame(() => { ok = true; r(true); }); setTimeout(() => { if (!ok) r(false); }, 300); })`); err == nil {
+		if b, ok := v.(bool); ok {
+			rafRan = b
+		}
+	}
+	_, probeImg := saveSnap(t, w, "wk_00_probe.png")
+	if !rafRan || isBlankImage(probeImg) {
+		t.Logf("Hidden window rAF=%v blank=%v; moving off-monitor with ShowInactive()", rafRan, isBlankImage(probeImg))
+		w.SetPosition(-4000, -4000)
+		w.ShowInactive()
+		time.Sleep(250 * time.Millisecond)
+	}
+
+	// 1. Verify text selection is locked down across UI chrome in real WKWebView.
+	type selReport struct {
+		BodyUserSelect  string `json:"bodyUserSelect"`
+		DotUserSelect   string `json:"dotUserSelect"`
+		TitleUserSelect string `json:"titleUserSelect"`
+		SelectedAfter   string `json:"selectedAfter"`
+	}
+	sel := evalJSON[selReport](t, w, `(() => {
+		const bodyUS = getComputedStyle(document.body).webkitUserSelect || getComputedStyle(document.body).userSelect;
+		const dot = document.querySelector('.page-dot');
+		const title = document.querySelector('.cb-card-title');
+		const dotUS = dot ? (getComputedStyle(dot).webkitUserSelect || getComputedStyle(dot).userSelect) : '';
+		const titleUS = title ? (getComputedStyle(title).webkitUserSelect || getComputedStyle(title).userSelect) : '';
+		if (title) {
+			const range = document.createRange();
+			range.selectNodeContents(title);
+			const s = window.getSelection();
+			s?.removeAllRanges();
+			const ev = new Event('selectstart', { bubbles: true, cancelable: true });
+			const allowed = title.dispatchEvent(ev);
+			if (allowed) s?.addRange(range);
+		}
+		return JSON.stringify({
+			bodyUserSelect: bodyUS,
+			dotUserSelect: dotUS,
+			titleUserSelect: titleUS,
+			selectedAfter: window.getSelection()?.toString() || '',
+		});
+	})()`)
+	if sel.BodyUserSelect != "none" || sel.DotUserSelect != "none" || sel.TitleUserSelect != "none" {
+		t.Fatalf("expected webkitUserSelect='none' across chrome, got %+v", sel)
+	}
+	if sel.SelectedAfter != "" {
+		t.Fatalf("expected empty selection after selectstart on chrome, got %q", sel.SelectedAfter)
+	}
+
+	// 2. Capture initial 2-column Chalkboard state.
+	_, imgInitial := saveSnap(t, w, "wk_01_initial.png")
+	if isBlankImage(imgInitial) {
+		t.Fatalf("wk_01_initial.png is blank")
+	}
+
+	// 3. Chalkboard MID-DRAG (HOLD without releasing!) and verify real WKWebView movement + sibling dodge.
+	type midDragReport struct {
+		CardAInitLeft float64 `json:"cardAInitLeft"`
+		CardAMidLeft  float64 `json:"cardAMidLeft"`
+		CardALifted   string  `json:"cardALifted"`
+		CardBInitLeft float64 `json:"cardBInitLeft"`
+		CardBMidLeft  float64 `json:"cardBMidLeft"`
+		CardBTrans    string  `json:"cardBTrans"`
+		OrderBefore   []string `json:"orderBefore"`
+	}
+	mid := evalJSON[midDragReport](t, w, `(() => new Promise((resolve) => {
+		const shells = Array.from(document.querySelectorAll('.cb-card-shell[data-card-id]'));
+		const a = shells[0], b = shells[1];
+		const headA = a.querySelector('.cb-card-head');
+		const rA0 = a.getBoundingClientRect();
+		const rB0 = b.getBoundingClientRect();
+		const childB = b.closest('[data-layout-panel-child-id]');
+		const hA = headA.getBoundingClientRect();
+		const sx = hA.left + 80, sy = hA.top + 16;
+		const tx = rB0.left + rB0.width * 0.82, ty = rB0.top + 95;
+		window.__e2eDrag = { tx, ty, headA, aId: a.dataset.cardId, bId: b.dataset.cardId };
+
+		headA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 1, clientX: sx, clientY: sy }));
+		const steps = 10;
+		for (let i = 1; i <= steps; i++) {
+			const cx = sx + ((tx - sx) * i) / steps;
+			const cy = sy + ((ty - sy) * i) / steps;
+			window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, buttons: 1, pointerId: 1, clientX: cx, clientY: cy }));
+		}
+		setTimeout(() => {
+			const rA1 = a.getBoundingClientRect();
+			const rB1 = b.getBoundingClientRect();
+			resolve(JSON.stringify({
+				cardAInitLeft: rA0.left,
+				cardAMidLeft: rA1.left,
+				cardALifted: a.getAttribute('data-lifted') || '',
+				cardBInitLeft: rB0.left,
+				cardBMidLeft: rB1.left,
+				cardBTrans: childB ? childB.style.transform : '',
+				orderBefore: shells.map(el => el.dataset.cardId),
+			}));
+		}, 180);
+	}))()`)
+
+	t.Logf("Chalkboard mid-drag report: %+v", mid)
+	if mid.CardALifted != "true" {
+		t.Fatalf("Card A was not lifted mid-drag: %+v", mid)
+	}
+	if mid.CardAMidLeft-mid.CardAInitLeft < 200 {
+		t.Fatalf("Card A did not visually move mid-drag: init=%.1f mid=%.1f", mid.CardAInitLeft, mid.CardAMidLeft)
+	}
+	if mid.CardBTrans == "" || mid.CardBInitLeft-mid.CardBMidLeft < 50 {
+		t.Fatalf("Sibling Card B did not dodge leftward mid-drag: init=%.1f mid=%.1f transform=%q", mid.CardBInitLeft, mid.CardBMidLeft, mid.CardBTrans)
+	}
+
+	_, imgMid := saveSnap(t, w, "wk_02_chalkboard_mid_drag.png")
+	diffPx := countDifferingPixels(imgInitial, imgMid)
+	t.Logf("Pixel diff (initial vs mid-drag): %d sampled pixels changed", diffPx)
+	if diffPx < 500 {
+		t.Fatalf("WKWebView rendered pixels barely changed mid-drag (%d pixels)", diffPx)
+	}
+
+	// 4. Release pointerup and verify cards swapped order.
+	_, err = w.Page().Eval(`(() => {
+		const d = window.__e2eDrag;
+		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, pointerId: 1, clientX: d.tx, clientY: d.ty }));
+		return true;
+	})()`)
+	if err != nil {
+		t.Fatalf("pointerup eval: %v", err)
+	}
+	waitEvalTrue(t, w, `(() => {
+		const shells = Array.from(document.querySelectorAll('.cb-card-shell[data-card-id]'));
+		return shells.length === 2 && shells[0].dataset.cardId === window.__e2eDrag.bId && shells[1].dataset.cardId === window.__e2eDrag.aId;
+	})()`, 4*time.Second)
+	time.Sleep(450 * time.Millisecond)
+	saveSnap(t, w, "wk_03_chalkboard_after_drop.png")
+
+	// 5. Switch to Collection view, verify mid-drag lifting follows pointer & groups into messy-stack pile!
+	_, err = w.Page().Eval(`document.getElementById('btn-collection').click()`)
+	if err != nil {
+		t.Fatalf("click collection: %v", err)
+	}
+	waitEvalTrue(t, w, `document.querySelectorAll('.card-tile-wrap[data-card-id]').length >= 2`, 4*time.Second)
+	time.Sleep(150 * time.Millisecond)
+
+	type colMidReport struct {
+		TileInitLeft   float64 `json:"tileInitLeft"`
+		TileMidLeft    float64 `json:"tileMidLeft"`
+		TileLifted     string  `json:"tileLifted"`
+		TargetHasHover bool    `json:"targetHasHover"`
+	}
+	colMid := evalJSON[colMidReport](t, w, `(() => new Promise((resolve) => {
+		const wraps = Array.from(document.querySelectorAll('.card-tile-wrap[data-card-id]'));
+		const w0 = wraps[0], w1 = wraps[1];
+		const tile0 = w0.querySelector('.card-tile');
+		const r0 = tile0.getBoundingClientRect();
+		const r1 = w1.getBoundingClientRect();
+		const sx = r0.left + r0.width / 2, sy = r0.top + r0.height / 2;
+		const tx = r1.left + r1.width / 2, ty = r1.top + r1.height / 2;
+		window.__e2eColDrag = { tx, ty };
+
+		w0.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, buttons: 1, pointerId: 2, clientX: sx, clientY: sy }));
+		for (let i = 1; i <= 8; i++) {
+			const cx = sx + ((tx - sx) * i) / 8;
+			const cy = sy + ((ty - sy) * i) / 8;
+			window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, buttons: 1, pointerId: 2, clientX: cx, clientY: cy }));
+		}
+		setTimeout(() => {
+			const r0Now = tile0.getBoundingClientRect();
+			resolve(JSON.stringify({
+				tileInitLeft: r0.left,
+				tileMidLeft: r0Now.left,
+				tileLifted: tile0.getAttribute('data-collection-lifted') || '',
+				targetHasHover: w1.classList.contains('is-drop-target'),
+			}));
+		}, 120);
+	}))()`)
+
+	t.Logf("Collection mid-drag report: %+v", colMid)
+	if colMid.TileLifted != "true" || colMid.TileMidLeft-colMid.TileInitLeft < 100 || !colMid.TargetHasHover {
+		t.Fatalf("Collection card did not lift/follow/highlight mid-drag: %+v", colMid)
+	}
+	saveSnap(t, w, "wk_04_collection_mid_drag.png")
+
+	// Drop to group into a messy-stack pile.
+	_, err = w.Page().Eval(`(() => {
+		const d = window.__e2eColDrag;
+		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, buttons: 0, pointerId: 2, clientX: d.tx, clientY: d.ty }));
+		return true;
+	})()`)
+	if err != nil {
+		t.Fatalf("collection pointerup eval: %v", err)
+	}
+	waitEvalTrue(t, w, `document.querySelectorAll('.pile-wrap').length >= 1 && document.querySelectorAll('.pile-card').length >= 2`, 4*time.Second)
+	time.Sleep(250 * time.Millisecond)
+	saveSnap(t, w, "wk_05_collection_pile.png")
+}

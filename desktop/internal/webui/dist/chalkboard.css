@@ -25,6 +25,25 @@ body.is-board-interacting iframe {
   pointer-events: none !important;
 }
 
+body.is-board-interacting .main-stage,
+body.is-board-interacting .cb-stage {
+  overflow: visible;
+}
+
+body.is-board-interacting .sheet-wrap {
+  filter: none;
+}
+
+body.is-board-interacting .sheet {
+  clip-path: none;
+  border-radius: var(--sheet-radius);
+  border: 1px solid var(--border);
+}
+
+body.is-board-interacting .sheet::after {
+  display: none;
+}
+
 .main-stage {
   flex: 1;
   min-height: 0;
@@ -472,13 +491,7 @@ body.is-board-interacting iframe {
 .cb-card-shell[data-lifted="true"] {
   transform-origin: center;
   border-color: color-mix(in srgb, var(--border) 90%, var(--accent) 10%);
-  transition:
-    box-shadow var(--chalkboard-motion-duration-lift-shadow) var(--chalkboard-motion-ease-ios),
-    scale var(--chalkboard-motion-duration-lift-scale) var(--chalkboard-motion-ease-ios);
-}
-
-.cb-card-shell[data-lift-intro="true"] {
-  scale: var(--chalkboard-motion-lift-intro-scale);
+  transition: box-shadow var(--chalkboard-motion-duration-lift-shadow) var(--chalkboard-motion-ease-ios);
 }
 
 .cb-card-head {
@@ -492,6 +505,9 @@ body.is-board-interacting iframe {
   border-bottom: 1px solid var(--border);
   background: var(--bg-card);
   cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .cb-card-head:active {
@@ -561,6 +577,9 @@ body.is-board-interacting iframe {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
   flex: none;
   transition: color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
 }

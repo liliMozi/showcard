@@ -359,3 +359,32 @@ export function applyThemeToDocument(choice: string, systemDark: boolean): "warm
   document.documentElement.setAttribute("data-theme", resolved);
   return resolved;
 }
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest('input, textarea, [contenteditable="true"]'));
+}
+
+/**
+ * Prevents accidental text selection and native WebKit image/text drags across app chrome
+ * while keeping editable inputs (page/folder rename) fully selectable.
+ */
+export function installAppChromeGuards(): void {
+  document.addEventListener(
+    "selectstart",
+    (e) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    "dragstart",
+    (e) => {
+      if (!isEditableTarget(e.target)) {
+        e.preventDefault();
+      }
+    },
+    true,
+  );
+}

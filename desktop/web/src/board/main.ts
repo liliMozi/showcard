@@ -2,6 +2,7 @@ import {
   LoopbackAdapter,
   applyThemeToDocument,
   bindCardIframeBridge,
+  installAppChromeGuards,
   type ShowcardAdapter,
 } from "../core/api";
 import {
@@ -73,6 +74,7 @@ import {
 
 type ViewMode = "chalkboard" | "collection";
 
+installAppChromeGuards();
 const adapter: ShowcardAdapter = new LoopbackAdapter();
 
 const pageNavEl = document.getElementById("page-nav") as HTMLElement;
@@ -93,9 +95,9 @@ const PAGE_CREATE_TARGET_ID = "__page-create__";
 const LIFTED_CARD_SHADOW =
   "var(--chalkboard-lifted-card-shadow, 0 14px 36px rgba(0, 0, 0, 0.12), 0 3px 10px rgba(0, 0, 0, 0.055))";
 
+const initialParams = new URLSearchParams(location.search);
 let snapshot: BoardSnapshot | null = null;
-let viewMode: ViewMode = "chalkboard";
-let draggingCollectionCardId: string | null = null;
+let viewMode: ViewMode = initialParams.get("view") === "collection" ? "collection" : "chalkboard";
 let focusCardId: string | null = null;
 let focusCleanup: (() => void) | null = null;
 let toastTimer = 0;
@@ -484,6 +486,13 @@ function renderPageGridPopover(pages: readonly BoardPage[], activePageId: string
       if (down.button !== 0) return;
       const target = down.target as HTMLElement | null;
       if (target?.closest("[data-page-remove], input")) return;
+      down.preventDefault();
+      window.getSelection()?.removeAllRanges();
+      try {
+        cell.setPointerCapture(down.pointerId);
+      } catch {
+        // synthetic pointer events may not have active capture
+      }
       didDrag = false;
       const startX = down.clientX;
       const startY = down.clientY;
@@ -519,6 +528,12 @@ function renderPageGridPopover(pages: readonly BoardPage[], activePageId: string
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        try {
+          if (cell.hasPointerCapture(down.pointerId)) cell.releasePointerCapture(down.pointerId);
+        } catch {
+          // ignore
+        }
         cell.removeAttribute("data-dragging");
         setTimeout(() => {
           didDrag = false;
@@ -526,6 +541,7 @@ function renderPageGridPopover(pages: readonly BoardPage[], activePageId: string
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
     });
 
     cell.addEventListener("click", async () => {
@@ -1173,11 +1189,21 @@ function bindHanaCardDrag(
       const target = down.target as HTMLElement | null;
       if (target?.closest(".cb-slot-tab, .cb-card-actions, button")) return;
     }
+    down.preventDefault();
     down.stopPropagation();
+    window.getSelection()?.removeAllRanges();
+    try {
+      handleEl.setPointerCapture(down.pointerId);
+    } catch {
+      // Synthetic pointer events may not support capture.
+    }
+    setInteracting(true);
 
     const startX = down.clientX;
     const startY = down.clientY;
     let lifted = false;
+    let hasAppliedInitialMove = false;
+    let finished = false;
     let originRect: DOMRect | null = null;
     let grabDX = 0;
     let grabDY = 0;
@@ -1362,14 +1388,12 @@ function bindHanaCardDrag(
       s.willChange = "transform";
       s.boxShadow = LIFTED_CARD_SHADOW;
       shellEl.setAttribute("data-lifted", "true");
-      shellEl.setAttribute("data-lift-intro", "true");
-      requestAnimationFrame(() => shellEl.removeAttribute("data-lift-intro"));
       document.body.style.cursor = "grabbing";
 
       smoother = createDragPointerSmoother({
         onUpdate: (x, y) => {
           visualOffset = { x, y };
-          shellEl.style.transform = `translate(${formatDragPx(x)}px, ${formatDragPx(y)}px)`;
+          shellEl.style.transform = `translate3d(${formatDragPx(x)}px, ${formatDragPx(y)}px, 0)`;
         },
       });
     };
@@ -1383,8 +1407,12 @@ function bindHanaCardDrag(
 
       const dx = ev.clientX - grabDX - originRect.left;
       const dy = ev.clientY - grabDY - originRect.top;
-      if (prefersReducedMotion()) smoother.snap(dx, dy);
-      else smoother.setTarget(dx, dy);
+      if (!hasAppliedInitialMove || prefersReducedMotion()) {
+        hasAppliedInitialMove = true;
+        smoother.snap(dx, dy);
+      } else {
+        smoother.setTarget(dx, dy);
+      }
 
       // 1. PageNavigator drop palette
       if (pickPageDrop(ev.clientX, ev.clientY)) return;
@@ -1475,12 +1503,21 @@ function bindHanaCardDrag(
     };
 
     const finish = async (commit: boolean) => {
+      if (finished) return;
+      finished = true;
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onCancel, true);
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
+      try {
+        if (handleEl.hasPointerCapture(down.pointerId)) handleEl.releasePointerCapture(down.pointerId);
+      } catch {
+        // Already released.
+      }
 
       if (!lifted) {
+        setInteracting(false);
         onClickWithoutDrag?.();
         return;
       }
@@ -1546,6 +1583,7 @@ function bindHanaCardDrag(
 
     const onUp = () => void finish(true);
     const onCancel = () => void finish(false);
+    const onBlur = () => void finish(false);
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         ev.stopPropagation();
@@ -1557,6 +1595,7 @@ function bindHanaCardDrag(
     window.addEventListener("pointerup", onUp, true);
     window.addEventListener("pointercancel", onCancel, true);
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
   });
 }
 
@@ -1572,29 +1611,6 @@ function renderCollectionView(): void {
   sheet.className = "sheet";
   const scroll = document.createElement("div");
   scroll.className = "sheet-scroll";
-
-  scroll.addEventListener("dragover", (e) => {
-    if (!draggingCollectionCardId) return;
-    e.preventDefault();
-  });
-  scroll.addEventListener("drop", async (e) => {
-    if (!draggingCollectionCardId || !snapshot) return;
-    if ((e.target as HTMLElement | null)?.closest(".card-tile-wrap, .pile-wrap, .folder-expanded")) return;
-    e.preventDefault();
-    const loc = findCardLocation(snapshot.board, draggingCollectionCardId);
-    const id = draggingCollectionCardId;
-    draggingCollectionCardId = null;
-    if (loc && loc.folderId !== "") {
-      try {
-        const board = await adapter.moveCard(id, "", 0);
-        if (snapshot) snapshot.board = board;
-        renderAll();
-        showToast("已移出堆叠");
-      } catch (err) {
-        showToast(String(err));
-      }
-    }
-  });
 
   const entries = computeCollectionEntries(snapshot.board, snapshot.cards);
   if (entries.length === 0) {
@@ -1642,7 +1658,6 @@ function renderCollectionView(): void {
 function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElement {
   const wrap = document.createElement("div");
   wrap.className = "card-tile-wrap";
-  wrap.draggable = true;
   wrap.dataset.cardId = card.cardId;
   wrap.dataset.folderId = folderId;
 
@@ -1723,7 +1738,14 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
   actions.append(toBoardBtn, detachBtn, keepBtn, delBtn);
   tile.appendChild(actions);
 
-  tile.addEventListener("click", () => openFocusOverlay(card));
+  let suppressNextClick = false;
+  tile.addEventListener("click", () => {
+    if (suppressNextClick) {
+      suppressNextClick = false;
+      return;
+    }
+    openFocusOverlay(card);
+  });
   tile.addEventListener("dblclick", (e) => {
     e.stopPropagation();
     void sendCardToActiveChalkboard(card.cardId);
@@ -1735,49 +1757,213 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
 
   wrap.append(tile, title);
 
-  wrap.addEventListener("dragstart", (e) => {
-    draggingCollectionCardId = card.cardId;
-    wrap.classList.add("is-dragging");
-    e.dataTransfer?.setData("text/plain", card.cardId);
-    if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
-  });
+  // Real pointer-drag lifting (no HTML5 DnD ghost glitches in WKWebView)
+  type CollectionDropTarget =
+    | { kind: "none" }
+    | { kind: "card"; targetCardId: string; targetFolderId: string; el: HTMLElement }
+    | { kind: "folder"; folderId: string; folderName: string; el: HTMLElement }
+    | { kind: "ungroup" };
 
-  wrap.addEventListener("dragend", () => {
-    draggingCollectionCardId = null;
-    wrap.classList.remove("is-dragging");
-    document.querySelectorAll(".is-drop-target").forEach((el) => el.classList.remove("is-drop-target"));
-  });
+  wrap.addEventListener("pointerdown", (down) => {
+    if (down.button !== 0) return;
+    const t = down.target as HTMLElement | null;
+    if (t?.closest(".card-tile-actions, button, input")) return;
 
-  wrap.addEventListener("dragover", (e) => {
-    if (!draggingCollectionCardId || draggingCollectionCardId === card.cardId) return;
-    e.preventDefault();
-    wrap.classList.add("is-drop-target");
-  });
-
-  wrap.addEventListener("dragleave", () => {
-    wrap.classList.remove("is-drop-target");
-  });
-
-  wrap.addEventListener("drop", async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    wrap.classList.remove("is-drop-target");
-    const src = draggingCollectionCardId;
-    if (!src || src === card.cardId || !snapshot) return;
+    down.preventDefault();
+    window.getSelection()?.removeAllRanges();
     try {
-      let board: BoardDocument;
-      if (folderId) {
-        const loc = findCardLocation(snapshot.board, card.cardId);
-        board = await adapter.moveCard(src, folderId, loc ? loc.index : 0);
-      } else {
-        board = await adapter.groupCards(src, card.cardId, "新分组");
-        showToast("已拖动合并为堆叠");
-      }
-      snapshot.board = board;
-      renderAll();
-    } catch (err) {
-      showToast(String(err));
+      wrap.setPointerCapture(down.pointerId);
+    } catch {
+      // synthetic events
     }
+    setInteracting(true);
+
+    const startX = down.clientX;
+    const startY = down.clientY;
+    let lifted = false;
+    let finished = false;
+    let originRect: DOMRect | null = null;
+    let spacer: HTMLElement | null = null;
+    let activeTarget: CollectionDropTarget = { kind: "none" };
+    let highlightedEl: HTMLElement | null = null;
+    let lastDX = 0;
+    let lastDY = 0;
+
+    const setHighlight = (el: HTMLElement | null) => {
+      if (highlightedEl === el) return;
+      highlightedEl?.classList.remove("is-drop-target");
+      highlightedEl = el;
+      highlightedEl?.classList.add("is-drop-target");
+    };
+
+    const hitTestTarget = (px: number, py: number): CollectionDropTarget => {
+      const cardWraps = Array.from(mainStageEl.querySelectorAll<HTMLElement>(".card-tile-wrap[data-card-id]"));
+      for (const cw of cardWraps) {
+        const cid = cw.dataset.cardId;
+        if (!cid || cid === card.cardId) continue;
+        const r = cw.getBoundingClientRect();
+        if (px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) {
+          return { kind: "card", targetCardId: cid, targetFolderId: cw.dataset.folderId ?? "", el: cw };
+        }
+      }
+      const piles = Array.from(mainStageEl.querySelectorAll<HTMLElement>(".pile-wrap[data-folder-id]"));
+      for (const pl of piles) {
+        const fid = pl.dataset.folderId;
+        if (!fid) continue;
+        const r = pl.getBoundingClientRect();
+        if (px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) {
+          const fname = pl.querySelector(".pile-name")?.textContent ?? "堆叠";
+          return { kind: "folder", folderId: fid, folderName: fname, el: pl };
+        }
+      }
+      const folders = Array.from(mainStageEl.querySelectorAll<HTMLElement>(".folder-expanded[data-folder-id]"));
+      for (const fl of folders) {
+        const fid = fl.dataset.folderId;
+        if (!fid || fid === folderId) continue;
+        const r = fl.getBoundingClientRect();
+        if (px >= r.left && px <= r.right && py >= r.top && py <= r.bottom) {
+          const fname = fl.querySelector(".folder-title")?.textContent ?? "堆叠";
+          return { kind: "folder", folderId: fid, folderName: fname, el: fl };
+        }
+      }
+      if (folderId !== "") {
+        const ownFolder = mainStageEl.querySelector<HTMLElement>(`.folder-expanded[data-folder-id="${CSS.escape(folderId)}"]`);
+        if (ownFolder) {
+          const fr = ownFolder.getBoundingClientRect();
+          const insideOwn = px >= fr.left && px <= fr.right && py >= fr.top && py <= fr.bottom;
+          if (!insideOwn) return { kind: "ungroup" };
+        }
+      }
+      return { kind: "none" };
+    };
+
+    const clearTileLift = () => {
+      spacer?.remove();
+      spacer = null;
+      tile.removeAttribute("data-collection-lifted");
+      tile.style.position = "";
+      tile.style.left = "";
+      tile.style.top = "";
+      tile.style.width = "";
+      tile.style.height = "";
+      tile.style.margin = "";
+      tile.style.zIndex = "";
+      tile.style.transform = "";
+      wrap.classList.remove("is-drag-source");
+      document.body.style.cursor = "";
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!lifted) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        lifted = true;
+        suppressNextClick = true;
+        originRect = tile.getBoundingClientRect();
+        spacer = document.createElement("div");
+        spacer.className = "card-tile-spacer";
+        spacer.style.width = `${originRect.width}px`;
+        spacer.style.height = `${originRect.height}px`;
+        wrap.insertBefore(spacer, tile);
+        wrap.classList.add("is-drag-source");
+        tile.setAttribute("data-collection-lifted", "true");
+        tile.style.position = "fixed";
+        tile.style.left = `${originRect.left}px`;
+        tile.style.top = `${originRect.top}px`;
+        tile.style.width = `${originRect.width}px`;
+        tile.style.height = `${originRect.height}px`;
+        tile.style.margin = "0";
+        tile.style.zIndex = "82";
+        document.body.style.cursor = "grabbing";
+      }
+      if (!originRect) return;
+      lastDX = ev.clientX - startX;
+      lastDY = ev.clientY - startY;
+      tile.style.transform = `translate3d(${formatDragPx(lastDX)}px, ${formatDragPx(lastDY)}px, 0) scale(0.97)`;
+
+      activeTarget = hitTestTarget(ev.clientX, ev.clientY);
+      if (activeTarget.kind === "card" || activeTarget.kind === "folder") {
+        setHighlight(activeTarget.el);
+      } else {
+        setHighlight(null);
+      }
+    };
+
+    const finish = async (commit: boolean) => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
+      try {
+        if (wrap.hasPointerCapture(down.pointerId)) wrap.releasePointerCapture(down.pointerId);
+      } catch {
+        // ignore
+      }
+      setHighlight(null);
+      setInteracting(false);
+
+      if (!lifted) return;
+      const finalTarget: CollectionDropTarget = commit ? activeTarget : { kind: "none" };
+
+      if (finalTarget.kind === "none" || !snapshot) {
+        if (!prefersReducedMotion() && typeof tile.animate === "function" && (Math.abs(lastDX) > 1 || Math.abs(lastDY) > 1)) {
+          const from = tile.style.transform || "none";
+          const anim = tile.animate([{ transform: from }, { transform: "translate3d(0px, 0px, 0) scale(1)" }], {
+            duration: 240,
+            easing: "cubic-bezier(0.22, 0.84, 0.24, 1)",
+            fill: "forwards",
+          });
+          anim.onfinish = anim.oncancel = () => clearTileLift();
+        } else {
+          clearTileLift();
+        }
+        return;
+      }
+
+      const before = captureRects(mainStageEl, "[data-card-id]", "data-card-id");
+      clearTileLift();
+      try {
+        let board: BoardDocument;
+        if (finalTarget.kind === "card") {
+          if (finalTarget.targetFolderId) {
+            const loc = findCardLocation(snapshot.board, finalTarget.targetCardId);
+            board = await adapter.moveCard(card.cardId, finalTarget.targetFolderId, loc ? loc.index : 0);
+          } else {
+            board = await adapter.groupCards(card.cardId, finalTarget.targetCardId, "新分组");
+            showToast("已拖动合并为堆叠");
+          }
+        } else if (finalTarget.kind === "folder") {
+          board = await adapter.moveCard(card.cardId, finalTarget.folderId, 0);
+          showToast(`已移入「${finalTarget.folderName}」`);
+        } else {
+          board = await adapter.moveCard(card.cardId, "", 0);
+          showToast("已移出堆叠");
+        }
+        snapshot.board = board;
+        renderAll();
+        animateSpringFlip(mainStageEl, "[data-card-id]", "data-card-id", before);
+      } catch (err) {
+        showToast(String(err));
+      }
+    };
+
+    const onUp = () => void finish(true);
+    const onCancel = () => void finish(false);
+    const onBlur = () => void finish(false);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        void finish(false);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
   });
 
   return wrap;
@@ -1874,28 +2060,6 @@ function renderCollapsedPile(folder: BoardFolder, cards: CardSummary[]): HTMLEle
   meta.append(name, count);
   wrap.append(stage, meta);
 
-  wrap.addEventListener("dragover", (e) => {
-    if (!draggingCollectionCardId) return;
-    e.preventDefault();
-    wrap.classList.add("is-drop-target");
-  });
-  wrap.addEventListener("dragleave", () => wrap.classList.remove("is-drop-target"));
-  wrap.addEventListener("drop", async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    wrap.classList.remove("is-drop-target");
-    const src = draggingCollectionCardId;
-    if (!src) return;
-    try {
-      const board = await adapter.moveCard(src, folder.id, 0);
-      if (snapshot) snapshot.board = board;
-      renderAll();
-      showToast(`已移入「${folder.name}」`);
-    } catch (err) {
-      showToast(String(err));
-    }
-  });
-
   return wrap;
 }
 
@@ -1963,25 +2127,6 @@ function renderExpandedFolder(folder: BoardFolder, cards: CardSummary[]): HTMLEl
   }
 
   section.append(head, grid);
-
-  section.addEventListener("dragover", (e) => {
-    if (!draggingCollectionCardId) return;
-    e.preventDefault();
-  });
-  section.addEventListener("drop", async (e) => {
-    if (!draggingCollectionCardId) return;
-    if ((e.target as HTMLElement | null)?.closest(".card-tile-wrap")) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const src = draggingCollectionCardId;
-    try {
-      const board = await adapter.moveCard(src, folder.id, cards.length);
-      if (snapshot) snapshot.board = board;
-      renderAll();
-    } catch (err) {
-      showToast(String(err));
-    }
-  });
 
   return section;
 }
@@ -2198,6 +2343,12 @@ const resizeObs = new ResizeObserver(() => {
   }
 });
 resizeObs.observe(mainStageEl);
+
+(window as unknown as { __showcardSetView?: (mode: string) => void }).__showcardSetView = (mode: string) => {
+  viewMode = mode === "collection" ? "collection" : "chalkboard";
+  pageGridOpen = false;
+  renderAll();
+};
 
 adapter.subscribeBoard(() => {
   if (Date.now() < suppressSSERefreshUntil) return;

@@ -18,8 +18,32 @@ body {
   font-size: 13px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
   overflow: hidden;
+}
+
+img,
+a,
+button,
+.cb-card-head,
+.cb-slot-tab,
+.page-dot,
+.page-cell,
+.card-tile-wrap,
+.pile-wrap {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
 }
 
 button {
@@ -318,6 +342,38 @@ input:focus-visible {
   transform: scale(0.97);
 }
 
+.card-tile-wrap.is-drag-source,
+.card-tile-wrap.is-drag-source:hover {
+  z-index: 82;
+  transition: none !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+.card-tile-spacer {
+  flex: none;
+  border-radius: var(--radius-card);
+  background: var(--overlay-subtle);
+  border: 1px dashed var(--border);
+}
+
+.card-tile[data-collection-lifted="true"] {
+  position: fixed;
+  z-index: 82;
+  pointer-events: none;
+  will-change: transform;
+  clip-path: none;
+  border-radius: var(--radius-card);
+  border: 1px solid color-mix(in srgb, var(--border) 72%, var(--accent) 28%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14), 0 3px 10px rgba(0, 0, 0, 0.06);
+  transform-origin: center;
+  cursor: grabbing;
+}
+
+.card-tile[data-collection-lifted="true"]::after {
+  display: none;
+}
+
 .card-tile {
   position: relative;
   aspect-ratio: 4 / 3;
@@ -434,7 +490,8 @@ input:focus-visible {
 
 /* ─── Evergarden Messy-Stack Folder (Collapsed & Expanded) ─────────────────── */
 
-.folder-tile-wrap {
+.folder-tile-wrap,
+.pile-wrap {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -442,7 +499,8 @@ input:focus-visible {
   cursor: pointer;
 }
 
-.folder-stack-stage {
+.folder-stack-stage,
+.pile-stage {
   position: relative;
   aspect-ratio: 4 / 3;
   display: grid;
@@ -450,7 +508,8 @@ input:focus-visible {
   padding: 10px 14px;
 }
 
-.folder-tile-wrap.is-drop-target .folder-stack-stage::after {
+.folder-tile-wrap.is-drop-target .folder-stack-stage::after,
+.pile-wrap.is-drop-target .pile-stage::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -466,6 +525,19 @@ input:focus-visible {
   width: 82%;
   height: 80%;
   filter: var(--drop-sm);
+  transition: transform var(--duration-ios-spring) var(--ease-ios-spring);
+  will-change: transform;
+}
+
+.pile-card {
+  position: absolute;
+  width: 82%;
+  height: 80%;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(59, 61, 63, 0.08), 0 1px 2px rgba(59, 61, 63, 0.04);
   transition: transform var(--duration-ios-spring) var(--ease-ios-spring);
   will-change: transform;
 }
@@ -504,7 +576,8 @@ input:focus-visible {
   clip-path: var(--sq);
 }
 
-.folder-stack-meta {
+.folder-stack-meta,
+.pile-meta {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -512,7 +585,9 @@ input:focus-visible {
   padding: 0 4px;
 }
 
-.folder-name {
+.folder-name,
+.pile-name,
+.folder-title {
   font-size: 12.5px;
   font-weight: 500;
   color: var(--text);
@@ -521,7 +596,8 @@ input:focus-visible {
   text-overflow: ellipsis;
 }
 
-.folder-count {
+.folder-count,
+.pile-count {
   font-size: 11.5px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -555,13 +631,15 @@ input:focus-visible {
   background: var(--accent);
 }
 
-.folder-expanded-head {
+.folder-expanded-head,
+.folder-head {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.folder-rename-input {
+.folder-rename-input,
+.folder-title-input {
   height: 26px;
   padding: 0 8px;
   border: 1px solid var(--accent);
@@ -574,14 +652,16 @@ input:focus-visible {
   width: 180px;
 }
 
-.folder-expanded-actions {
+.folder-expanded-actions,
+.folder-head-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 2px;
 }
 
-.folder-expanded-grid {
+.folder-expanded-grid,
+.folder-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
@@ -601,6 +681,13 @@ input:focus-visible {
   animation: focus-in var(--duration-fast) var(--ease-out);
 }
 
+.focus-modal {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .focus-backdrop::after {
   content: "";
   position: absolute;
@@ -618,7 +705,8 @@ input:focus-visible {
   to { opacity: 1; transform: scale(1); }
 }
 
-.focus-bar {
+.focus-bar,
+.focus-head {
   height: 40px;
   padding: 0 10px 0 14px;
   display: flex;
@@ -626,6 +714,12 @@ input:focus-visible {
   gap: 8px;
   border-bottom: 1px solid var(--border-subtle);
   flex: none;
+}
+
+.focus-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
 }
 
 .focus-title {

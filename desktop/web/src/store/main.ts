@@ -1,5 +1,6 @@
 import {
   applyThemeToDocument,
+  installAppChromeGuards,
   LoopbackAdapter,
   type HostStatus,
   type RecipeItem,
@@ -8,6 +9,7 @@ import {
 import type { AppSettings } from "../core/board-model";
 import { closeIcon, copyIcon } from "../core/icons";
 
+installAppChromeGuards();
 const adapter: ShowcardAdapter = new LoopbackAdapter();
 const root = document.getElementById("store-root")!;
 const previewSlot = document.getElementById("preview-slot")!;
