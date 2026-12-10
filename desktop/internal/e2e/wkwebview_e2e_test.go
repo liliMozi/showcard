@@ -280,6 +280,99 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 		t.Fatalf("wk_01_initial.png is blank")
 	}
 
+	// 2b. Multi-drag regression on the SAME Card A DOM node:
+	// Drag #1 (returns to origin via WAAPI) -> wait finish -> Drag #2 (must move visibly, NOT frozen by fill:forwards!)
+	// -> Drag #3 (grabbed 80ms mid-return, held past old return duration -> must NOT be wiped out by stale onfinish!).
+	type multiDragReport struct {
+		InitLeft      float64 `json:"initLeft"`
+		Drag2MidLeft  float64 `json:"drag2MidLeft"`
+		Drag2Lifted   string  `json:"drag2Lifted"`
+		Drag2AnimCnt  int     `json:"drag2AnimCnt"`
+	}
+	drag2 := evalJSON[multiDragReport](t, w, `(() => new Promise((resolve) => {
+		const a = document.querySelectorAll('.cb-card-shell[data-card-id]')[0];
+		const headA = a.querySelector('.cb-card-head');
+		const r0 = a.getBoundingClientRect();
+		const hA = headA.getBoundingClientRect();
+		const sx = hA.left + 80, sy = hA.top + 16;
+
+		// Drag #1: small drag within own slot -> release -> returnLiftToOrigin
+		headA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, pointerId: 11, clientX: sx, clientY: sy }));
+		for (let i = 1; i <= 5; i++) {
+			window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', buttons: 1, pointerId: 11, clientX: sx + 14 * i, clientY: sy + 20 * i }));
+		}
+		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 0, pointerId: 11, clientX: sx + 70, clientY: sy + 100 }));
+
+		// Wait for Drag #1 return animation to complete (~520ms)
+		setTimeout(() => {
+			const hA2 = headA.getBoundingClientRect();
+			const sx2 = hA2.left + 80, sy2 = hA2.top + 16;
+			headA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, pointerId: 12, clientX: sx2, clientY: sy2 }));
+			for (let i = 1; i <= 8; i++) {
+				window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', buttons: 1, pointerId: 12, clientX: sx2 + 25 * i, clientY: sy2 + 12 * i }));
+			}
+			window.__e2eDrag2 = { tx: sx2 + 200, ty: sy2 + 96 };
+			setTimeout(() => {
+				const rMid2 = a.getBoundingClientRect();
+				resolve(JSON.stringify({
+					initLeft: r0.left,
+					drag2MidLeft: rMid2.left,
+					drag2Lifted: a.getAttribute('data-lifted') || '',
+					drag2AnimCnt: typeof a.getAnimations === 'function' ? a.getAnimations().length : -1,
+				}));
+			}, 160);
+		}, 560);
+	}))()`)
+	t.Logf("Chalkboard 2nd-drag report: %+v", drag2)
+	if drag2.Drag2Lifted != "true" || drag2.Drag2MidLeft-drag2.InitLeft < 150 {
+		t.Fatalf("2nd drag after returnLiftToOrigin failed to move visually: %+v", drag2)
+	}
+	_, imgSecondMid := saveSnap(t, w, "wk_01b_second_drag_mid.png")
+	diff2 := countDifferingPixels(imgInitial, imgSecondMid)
+	t.Logf("Pixel diff (initial vs 2nd mid-drag): %d sampled pixels changed", diff2)
+	if diff2 < 500 {
+		t.Fatalf("2nd drag WKWebView pixels barely changed mid-drag (%d)", diff2)
+	}
+
+	// Drag #3: release Drag #2 (starts return animation), wait only 80ms (MID-RETURN!),
+	// grab again and hold for 480ms (past when Drag #2's return animation would finish).
+	type drag3Report struct {
+		InitLeft     float64 `json:"initLeft"`
+		Drag3MidLeft float64 `json:"drag3MidLeft"`
+		Drag3Lifted  string  `json:"drag3Lifted"`
+	}
+	drag3 := evalJSON[drag3Report](t, w, `(() => new Promise((resolve) => {
+		const a = document.querySelectorAll('.cb-card-shell[data-card-id]')[0];
+		const headA = a.querySelector('.cb-card-head');
+		const d2 = window.__e2eDrag2;
+		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 0, pointerId: 12, clientX: d2.tx, clientY: d2.ty }));
+
+		setTimeout(() => {
+			// Grab mid-return!
+			const hA3 = headA.getBoundingClientRect();
+			const sx3 = hA3.left + 80, sy3 = hA3.top + 16;
+			headA.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, pointerId: 13, clientX: sx3, clientY: sy3 }));
+			for (let i = 1; i <= 8; i++) {
+				window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', buttons: 1, pointerId: 13, clientX: sx3 + 22 * i, clientY: sy3 + 10 * i }));
+			}
+			setTimeout(() => {
+				const rMid3 = a.getBoundingClientRect();
+				const lifted = a.getAttribute('data-lifted') || '';
+				window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+				resolve(JSON.stringify({
+					initLeft: 10,
+					drag3MidLeft: rMid3.left,
+					drag3Lifted: lifted,
+				}));
+			}, 480);
+		}, 80);
+	}))()`)
+	t.Logf("Chalkboard 3rd-drag (mid-return re-grab) report: %+v", drag3)
+	if drag3.Drag3Lifted != "true" || drag3.Drag3MidLeft-drag3.InitLeft < 130 {
+		t.Fatalf("3rd drag (mid-return re-grab) failed: %+v", drag3)
+	}
+	time.Sleep(550 * time.Millisecond)
+
 	// 3. Chalkboard MID-DRAG (HOLD without releasing!) and verify real WKWebView movement + sibling dodge.
 	type midDragReport struct {
 		CardAInitLeft float64 `json:"cardAInitLeft"`
@@ -358,13 +451,30 @@ func TestOffscreenWKWebViewDragAndSelection(t *testing.T) {
 	time.Sleep(450 * time.Millisecond)
 	saveSnap(t, w, "wk_03_chalkboard_after_drop.png")
 
-	// 5. Switch to Collection view, verify mid-drag lifting follows pointer & groups into messy-stack pile!
+	// 5. Switch to Collection view, first do a no-target drag + return (verifying 2nd drag is NOT frozen),
+	// then drag onto Card 2 and verify mid-drag lifting follows pointer & groups into messy-stack pile!
 	_, err = w.Page().Eval(`document.getElementById('btn-collection').click()`)
 	if err != nil {
 		t.Fatalf("click collection: %v", err)
 	}
 	waitEvalTrue(t, w, `document.querySelectorAll('.card-tile-wrap[data-card-id]').length >= 2`, 4*time.Second)
 	time.Sleep(150 * time.Millisecond)
+
+	// Collection Drag #1: drag into empty space -> release -> wait for 240ms return animation to finish.
+	_, err = w.Page().Eval(`(() => new Promise((resolve) => {
+		const w0 = document.querySelectorAll('.card-tile-wrap[data-card-id]')[0];
+		const r0 = w0.querySelector('.card-tile').getBoundingClientRect();
+		const sx = r0.left + r0.width / 2, sy = r0.top + r0.height / 2;
+		w0.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 1, pointerId: 21, clientX: sx, clientY: sy }));
+		for (let i = 1; i <= 6; i++) {
+			window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', buttons: 1, pointerId: 21, clientX: sx, clientY: sy + 42 * i }));
+		}
+		window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0, buttons: 0, pointerId: 21, clientX: sx, clientY: sy + 252 }));
+		setTimeout(() => resolve(true), 340);
+	}))()`)
+	if err != nil {
+		t.Fatalf("collection 1st drag-return eval: %v", err)
+	}
 
 	type colMidReport struct {
 		TileInitLeft   float64 `json:"tileInitLeft"`

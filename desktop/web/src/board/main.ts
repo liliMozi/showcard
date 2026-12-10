@@ -112,6 +112,33 @@ let isInteracting = false;
 let pendingRefresh = false;
 let suppressSSERefreshUntil = 0;
 let chalkboardCleanups: Array<() => void> = [];
+const returnAnimations = new WeakMap<HTMLElement, Animation>();
+let activePointerDragCancel: (() => void) | null = null;
+
+function cancelElementAnimations(el: HTMLElement): void {
+  const tracked = returnAnimations.get(el);
+  if (tracked) {
+    returnAnimations.delete(el);
+    tracked.onfinish = null;
+    tracked.oncancel = null;
+    try {
+      tracked.cancel();
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof el.getAnimations === "function") {
+    for (const anim of el.getAnimations()) {
+      anim.onfinish = null;
+      anim.oncancel = null;
+      try {
+        anim.cancel();
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
 
 function showToast(msg: string): void {
   toastEl.textContent = msg;
@@ -767,6 +794,7 @@ function hideDropIndicator(): void {
 }
 
 function clearLiftStyles(shellEl: HTMLElement): void {
+  cancelElementAnimations(shellEl);
   const s = shellEl.style;
   s.position = "";
   s.left = "";
@@ -789,6 +817,8 @@ function returnLiftToOrigin(shellEl: HTMLElement, offset: { x: number; y: number
   shellEl.removeAttribute("data-lift-intro");
   document.body.style.cursor = "";
   const transform = shellEl.style.transform || "none";
+  const boxShadow = shellEl.style.boxShadow || LIFTED_CARD_SHADOW;
+  cancelElementAnimations(shellEl);
   if (transform === "none" || typeof shellEl.animate !== "function" || prefersReducedMotion()) {
     clearLiftStyles(shellEl);
     return;
@@ -797,12 +827,26 @@ function returnLiftToOrigin(shellEl: HTMLElement, offset: { x: number; y: number
   const duration = chalkboardLiftReturnDurationForDistance(Math.hypot(offset.x, offset.y), motion);
   const anim = shellEl.animate(
     [
-      { transform, boxShadow: shellEl.style.boxShadow || LIFTED_CARD_SHADOW },
+      { transform, boxShadow },
       { transform: "none", boxShadow: "0 0 0 rgba(0, 0, 0, 0)" },
     ],
     { duration, easing: motion.returnEaseCss, fill: "forwards" },
   );
-  anim.onfinish = anim.oncancel = () => clearLiftStyles(shellEl);
+  returnAnimations.set(shellEl, anim);
+  const done = () => {
+    if (returnAnimations.get(shellEl) !== anim) return;
+    returnAnimations.delete(shellEl);
+    anim.onfinish = null;
+    anim.oncancel = null;
+    try {
+      anim.cancel();
+    } catch {
+      // ignore
+    }
+    clearLiftStyles(shellEl);
+  };
+  anim.onfinish = done;
+  anim.oncancel = done;
 }
 
 /* ─── Mode A: Multi-Page Live Infinity Chalkboard ──────────────────────────── */
@@ -1192,6 +1236,12 @@ function bindHanaCardDrag(
     down.preventDefault();
     down.stopPropagation();
     window.getSelection()?.removeAllRanges();
+    if (activePointerDragCancel) {
+      activePointerDragCancel();
+    }
+    if (returnAnimations.has(shellEl) || shellEl.hasAttribute("data-lifted")) {
+      clearLiftStyles(shellEl);
+    }
     try {
       handleEl.setPointerCapture(down.pointerId);
     } catch {
@@ -1376,6 +1426,7 @@ function bindHanaCardDrag(
       }
 
       // Lift the ACTUAL card shell (exact Hana layout-card-drag.ts lift())
+      cancelElementAnimations(shellEl);
       const s = shellEl.style;
       s.position = "fixed";
       s.left = `${originRect.left}px`;
@@ -1399,6 +1450,10 @@ function bindHanaCardDrag(
     };
 
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerType === "mouse" && ev.buttons === 0) {
+        void finish(false);
+        return;
+      }
       if (!lifted) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < LIFT_THRESHOLD_PX) return;
         startLift();
@@ -1505,6 +1560,9 @@ function bindHanaCardDrag(
     const finish = async (commit: boolean) => {
       if (finished) return;
       finished = true;
+      if (activePointerDragCancel === cancelThisDrag) {
+        activePointerDragCancel = null;
+      }
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onCancel, true);
@@ -1584,6 +1642,8 @@ function bindHanaCardDrag(
     const onUp = () => void finish(true);
     const onCancel = () => void finish(false);
     const onBlur = () => void finish(false);
+    const cancelThisDrag = () => void finish(false);
+    activePointerDragCancel = cancelThisDrag;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         ev.stopPropagation();
@@ -1771,6 +1831,24 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
 
     down.preventDefault();
     window.getSelection()?.removeAllRanges();
+    if (activePointerDragCancel) {
+      activePointerDragCancel();
+    }
+    if (returnAnimations.has(tile) || tile.hasAttribute("data-collection-lifted")) {
+      cancelElementAnimations(tile);
+      wrap.querySelector(".card-tile-spacer")?.remove();
+      tile.removeAttribute("data-collection-lifted");
+      tile.style.position = "";
+      tile.style.left = "";
+      tile.style.top = "";
+      tile.style.width = "";
+      tile.style.height = "";
+      tile.style.margin = "";
+      tile.style.zIndex = "";
+      tile.style.transform = "";
+      wrap.classList.remove("is-drag-source");
+      document.body.style.cursor = "";
+    }
     try {
       wrap.setPointerCapture(down.pointerId);
     } catch {
@@ -1838,6 +1916,7 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
     };
 
     const clearTileLift = () => {
+      cancelElementAnimations(tile);
       spacer?.remove();
       spacer = null;
       tile.removeAttribute("data-collection-lifted");
@@ -1854,10 +1933,15 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
     };
 
     const onMove = (ev: PointerEvent) => {
+      if (ev.pointerType === "mouse" && ev.buttons === 0) {
+        void finish(false);
+        return;
+      }
       if (!lifted) {
         if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
         lifted = true;
         suppressNextClick = true;
+        cancelElementAnimations(tile);
         originRect = tile.getBoundingClientRect();
         spacer = document.createElement("div");
         spacer.className = "card-tile-spacer";
@@ -1891,6 +1975,9 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
     const finish = async (commit: boolean) => {
       if (finished) return;
       finished = true;
+      if (activePointerDragCancel === cancelThisDrag) {
+        activePointerDragCancel = null;
+      }
       window.removeEventListener("pointermove", onMove, true);
       window.removeEventListener("pointerup", onUp, true);
       window.removeEventListener("pointercancel", onCancel, true);
@@ -1910,12 +1997,27 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
       if (finalTarget.kind === "none" || !snapshot) {
         if (!prefersReducedMotion() && typeof tile.animate === "function" && (Math.abs(lastDX) > 1 || Math.abs(lastDY) > 1)) {
           const from = tile.style.transform || "none";
+          cancelElementAnimations(tile);
           const anim = tile.animate([{ transform: from }, { transform: "translate3d(0px, 0px, 0) scale(1)" }], {
             duration: 240,
             easing: "cubic-bezier(0.22, 0.84, 0.24, 1)",
             fill: "forwards",
           });
-          anim.onfinish = anim.oncancel = () => clearTileLift();
+          returnAnimations.set(tile, anim);
+          const done = () => {
+            if (returnAnimations.get(tile) !== anim) return;
+            returnAnimations.delete(tile);
+            anim.onfinish = null;
+            anim.oncancel = null;
+            try {
+              anim.cancel();
+            } catch {
+              // ignore
+            }
+            clearTileLift();
+          };
+          anim.onfinish = done;
+          anim.oncancel = done;
         } else {
           clearTileLift();
         }
@@ -1952,6 +2054,8 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
     const onUp = () => void finish(true);
     const onCancel = () => void finish(false);
     const onBlur = () => void finish(false);
+    const cancelThisDrag = () => void finish(false);
+    activePointerDragCancel = cancelThisDrag;
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
         ev.stopPropagation();
