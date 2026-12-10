@@ -55,20 +55,11 @@ func writeDSHPluginFiles(env Env) (string, error) {
 		return "", err
 	}
 
-	patchYML := fmt.Sprintf(`- insert:
-    - id: mcp-showcard
-      name: '@deepseek-ai/dsh-mcp-client'
-      config:
-        serverName: showcard
-        transport: stdio
-        command: %q
-        args:
-          - "mcp"
-      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.id === 'mcp-showcard' && !e.disabled)"
+	patchYML := `- insert:
     - id: dsh-showcard
       name: 'dsh-showcard'
       disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-showcard' && e.options.id !== 'dsh-showcard' && !e.disabled)"
-`, env.ExePath)
+`
 	if err := os.WriteFile(filepath.Join(dir, "cordis.patch.yml"), []byte(patchYML), 0o644); err != nil {
 		return "", err
 	}
@@ -98,6 +89,8 @@ const EXE_PATH = ` + string(exePathJSON) + `;
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
 
 function isLoopbackReq(req) {
+  const remote = String((req && req.socket && req.socket.remoteAddress) || '').toLowerCase();
+  if (remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1') return true;
   const host = String((req && req.headers && req.headers.host) || '').toLowerCase();
   return host.startsWith('127.0.0.1') || host.startsWith('localhost') || host.startsWith('[::1]');
 }
@@ -150,12 +143,36 @@ async function readBody(req) {
 export const name = 'dsh-showcard';
 
 export function apply(root) {
+  root.inject(['mcpManager'], (ctx) => {
+    const mgr = ctx.mcpManager;
+    if (!mgr || typeof mgr.register !== 'function' || !EXE_PATH) return;
+    try {
+      const dispose = mgr.register('showcard', {
+        transport: 'stdio',
+        command: EXE_PATH,
+        args: ['mcp'],
+      });
+      ctx.effect(() => () => {
+        try { if (typeof dispose === 'function') dispose(); } catch {}
+      });
+    } catch (err) {
+      if (ctx.logger && typeof ctx.logger.warn === 'function') {
+        ctx.logger.warn('dsh-showcard: mcpManager.register skipped: ' + String(err && err.message || err));
+      }
+    }
+  });
+
   root.inject(['webServer'], (ctx) => {
     const webServer = ctx.webServer;
-    if (!webServer || typeof webServer.registerRoute !== 'function') return;
+    const registerRoute = webServer && (typeof webServer.register === 'function'
+      ? webServer.register.bind(webServer)
+      : typeof webServer.registerRoute === 'function'
+        ? webServer.registerRoute.bind(webServer)
+        : null);
+    if (!registerRoute) return;
     const disposers = [];
 
-    disposers.push(webServer.registerRoute({
+    disposers.push(registerRoute({
       kind: 'exact',
       path: '/dsh-showcard/view',
       handler: async (req, res) => {
@@ -168,6 +185,7 @@ export function apply(root) {
           const u = new URL(req.url || '/', 'http://127.0.0.1');
           const cardId = (u.searchParams.get('cardId') || '').trim();
           const theme = u.searchParams.get('theme') === 'dark' ? 'dark' : 'light';
+          const format = (u.searchParams.get('format') || '').trim().toLowerCase();
           if (!cardId) {
             res.writeHead(400, JSON_HEADERS);
             res.end(JSON.stringify({ ok: false, error: 'missing cardId' }));
@@ -186,8 +204,21 @@ export function apply(root) {
             res.end(JSON.stringify({ ok: false, error: 'card not found' }));
             return;
           }
-          const cardResp = await fetch(meta.viewUrl + '?embed=1&theme=' + theme);
+          const cardResp = await fetch(meta.viewUrl + '?embed=1&sizing=content&theme=' + theme);
           const html = await cardResp.text();
+          if (format === 'json') {
+            const cardObj = (meta && meta.card) || {};
+            res.writeHead(200, JSON_HEADERS);
+            res.end(JSON.stringify({
+              ok: true,
+              cardId,
+              title: cardObj.title || 'Showcard',
+              detached: Boolean(cardObj.detached),
+              stateRevision: typeof cardObj.stateRevision === 'number' ? cardObj.stateRevision : 0,
+              html,
+            }));
+            return;
+          }
           res.writeHead(200, {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'no-store',
@@ -200,7 +231,7 @@ export function apply(root) {
       },
     }));
 
-    disposers.push(webServer.registerRoute({
+    disposers.push(registerRoute({
       kind: 'exact',
       path: '/dsh-showcard/action',
       handler: async (req, res) => {
@@ -218,7 +249,7 @@ export function apply(root) {
           const payload = JSON.parse(await readBody(req) || '{}');
           const cardId = String(payload.cardId || '').trim();
           const action = String(payload.action || '').trim();
-          if (!cardId || (action !== 'detach' && action !== 'fork')) {
+          if (!cardId || (action !== 'detach' && action !== 'fork' && action !== 'state')) {
             res.writeHead(400, JSON_HEADERS);
             res.end(JSON.stringify({ ok: false, error: 'invalid action or cardId' }));
             return;
@@ -229,11 +260,12 @@ export function apply(root) {
             res.end(JSON.stringify({ ok: false, error: 'showcard daemon unavailable' }));
             return;
           }
-          const suffix = action === 'detach' ? '/detach' : '/fork-to-board';
+          const suffix = action === 'detach' ? '/detach' : action === 'fork' ? '/fork-to-board' : '/state';
+          const reqBody = action === 'state' ? JSON.stringify(payload.statePayload || {}) : '{}';
           const up = await fetch(daemon.base + '/api/cards/' + encodeURIComponent(cardId) + suffix, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: '{}',
+            body: reqBody,
           });
           const body = await up.text();
           res.writeHead(up.status, JSON_HEADERS);
@@ -265,6 +297,9 @@ func buildDSHClientJS() string {
     const h = react.createElement;
     const useState = react.useState;
     const useEffect = react.useEffect;
+    const useRef = react.useRef;
+
+    const FOLD_THRESHOLD = 880;
 
     function extractText(block) {
       if (!block || !("kind" in block) || !Array.isArray(block.content)) return "";
@@ -287,27 +322,34 @@ func buildDSHClientJS() string {
       if (m2) return m2[1];
       const m3 = /Updated Showcard (card-[a-zA-Z0-9_-]+)/.exec(text);
       if (m3) return m3[1];
+      const m4 = /"cardId"\s*:\s*"(card-[a-zA-Z0-9_-]+)"/.exec(text);
+      if (m4) return m4[1];
       try {
         const argsRaw = ("kind" in block ? block.call && block.call.argsRaw : block.argsRaw) || "";
         const obj = JSON.parse(argsRaw);
-        if (obj && typeof obj.cardId === "string") return obj.cardId;
+        if (obj && typeof obj.cardId === "string" && obj.cardId.trim()) return obj.cardId.trim();
       } catch {}
       return "";
     }
 
     function iconSvg(kind) {
       if (kind === "detach") {
-        return h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" },
+        return h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
           h("path", { d: "M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4" }),
           h("rect", { width: 10, height: 7, x: 12, y: 13, rx: 2 })
         );
       }
       if (kind === "check") {
-        return h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" },
+        return h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
           h("path", { d: "M20 6 9 17l-5-5" })
         );
       }
-      return h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" },
+      if (kind === "chevron") {
+        return h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+          h("path", { d: "m6 9 6 6 6-6" })
+        );
+      }
+      return h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
         h("rect", { width: 18, height: 18, x: 3, y: 3, rx: 2 }),
         h("path", { d: "M3 9h18" }),
         h("path", { d: "M9 21V9" })
@@ -320,18 +362,134 @@ func buildDSHClientJS() string {
       const argsRaw = (settled ? block.call && block.call.argsRaw : block && block.argsRaw) || "";
       const title = parseTitle(argsRaw);
       const cardId = settled ? parseCardId(block) : "";
+      const resultSig = settled ? (cardId + ":" + extractText(block).length) : "";
+      const iframeRef = useRef(null);
       const [forked, setForked] = useState(false);
+      const [detached, setDetached] = useState(false);
       const [busy, setBusy] = useState(false);
       const [isDark, setIsDark] = useState(false);
+      const [cardHtml, setCardHtml] = useState("");
+      const [loadErr, setLoadErr] = useState("");
+      const [frameHeight, setFrameHeight] = useState(320);
+      const [expanded, setExpanded] = useState(false);
 
       useEffect(() => {
-        try {
-          const dark = document.documentElement.classList.contains("dark")
-            || document.documentElement.getAttribute("data-theme") === "dark"
-            || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-          setIsDark(Boolean(dark));
-        } catch {}
+        const readDark = () => {
+          try {
+            const dark = document.documentElement.classList.contains("dark")
+              || document.documentElement.getAttribute("data-theme") === "dark"
+              || (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+            setIsDark(Boolean(dark));
+          } catch {}
+        };
+        readDark();
+        if (typeof MutationObserver === "undefined") return;
+        const mo = new MutationObserver(readDark);
+        mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-theme"] });
+        return () => mo.disconnect();
       }, []);
+
+      useEffect(() => {
+        if (!settled || !cardId || (block && block.isError)) return;
+        let cancelled = false;
+        setLoadErr("");
+        const theme = isDark ? "dark" : "light";
+        fetch("/dsh-showcard/view?cardId=" + encodeURIComponent(cardId) + "&theme=" + theme + "&format=json", {
+          credentials: "same-origin",
+        })
+          .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
+          .then(({ ok, data }) => {
+            if (cancelled) return;
+            if (!ok || !data || !data.ok || typeof data.html !== "string") {
+              setLoadErr((data && data.error) || "无法加载卡片");
+              return;
+            }
+            setDetached(Boolean(data.detached));
+            setCardHtml(data.html);
+          })
+          .catch((err) => {
+            if (!cancelled) setLoadErr(String((err && err.message) || err));
+          });
+        return () => { cancelled = true; };
+      }, [settled, cardId, resultSig, isDark]);
+
+      async function runAction(action) {
+        if (busy || !cardId) return false;
+        setBusy(true);
+        try {
+          const resp = await fetch("/dsh-showcard/action", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action, cardId }),
+          });
+          if (resp.ok) {
+            if (action === "detach") setDetached(true);
+            if (action === "fork") {
+              setForked(true);
+              setTimeout(() => setForked(false), 1600);
+            }
+            return true;
+          }
+          return false;
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      useEffect(() => {
+        if (!cardId) return;
+        function onMsg(event) {
+          if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+          const msg = event.data;
+          if (!msg || typeof msg !== "object" || !msg.__showcardFrame) return;
+          if (msg.action === "resize" && msg.payload && typeof msg.payload.height === "number") {
+            const nextH = Math.max(150, Math.min(2400, Math.ceil(msg.payload.height)));
+            setFrameHeight(nextH);
+            return;
+          }
+          if (msg.action === "state.set") {
+            fetch("/dsh-showcard/action", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "state", cardId, statePayload: msg.payload || {} }),
+            })
+              .then((r) => r.json())
+              .then((res) => {
+                if (!iframeRef.current || !iframeRef.current.contentWindow) return;
+                iframeRef.current.contentWindow.postMessage({
+                  __showcardHost: true,
+                  reqId: msg.reqId,
+                  response: res && res.ok
+                    ? { ok: true, result: { state: res.state, revision: res.stateRevision } }
+                    : { ok: false, error: (res && res.error) || "state failed", result: {} },
+                }, "*");
+              })
+              .catch((err) => {
+                if (!iframeRef.current || !iframeRef.current.contentWindow) return;
+                iframeRef.current.contentWindow.postMessage({
+                  __showcardHost: true,
+                  reqId: msg.reqId,
+                  response: { ok: false, error: String((err && err.message) || err), result: {} },
+                }, "*");
+              });
+            return;
+          }
+          if (msg.action === "detach") {
+            runAction("detach").then((ok) => {
+              if (!iframeRef.current || !iframeRef.current.contentWindow) return;
+              iframeRef.current.contentWindow.postMessage({
+                __showcardHost: true,
+                reqId: msg.reqId,
+                response: { ok: Boolean(ok), result: { detached: Boolean(ok) } },
+              }, "*");
+            });
+          }
+        }
+        window.addEventListener("message", onMsg);
+        return () => window.removeEventListener("message", onMsg);
+      }, [cardId]);
 
       if (!settled) {
         return h("div", {
@@ -358,24 +516,6 @@ func buildDSHClientJS() string {
         }, title + " · " + (extractText(block) || "Showcard"));
       }
 
-      async function runAction(action) {
-        if (busy) return;
-        setBusy(true);
-        try {
-          const resp = await fetch("/dsh-showcard/action", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action, cardId }),
-          });
-          if (resp.ok && action === "fork") {
-            setForked(true);
-            setTimeout(() => setForked(false), 1600);
-          }
-        } finally {
-          setBusy(false);
-        }
-      }
-
       const btnStyle = {
         appearance: "none", display: "flex", alignItems: "center", justifyContent: "center",
         width: "28px", height: "28px", padding: 0, border: "3px solid transparent",
@@ -383,7 +523,11 @@ func buildDSHClientJS() string {
         color: isDark ? "#C5CACE" : "#6B6F73",
       };
 
+      const hasOverflow = frameHeight > FOLD_THRESHOLD;
+      const visibleHeight = hasOverflow && !expanded ? FOLD_THRESHOLD : frameHeight;
+
       return h("div", {
+        "data-showcard-id": cardId,
         style: {
           position: "relative", margin: "6px 0", borderRadius: "12px", overflow: "hidden",
           border: isDark ? "1px solid rgba(225,234,240,0.18)" : "1px solid rgba(122,96,88,0.18)",
@@ -392,6 +536,7 @@ func buildDSHClientJS() string {
         }
       },
         h("div", {
+          "data-showcard-toolbar": "true",
           style: {
             position: "absolute", top: "8px", right: "8px", zIndex: 10,
             display: "inline-flex", alignItems: "center", gap: 0,
@@ -402,26 +547,83 @@ func buildDSHClientJS() string {
           }
         },
           h("button", {
-            type: "button", title: "弹出为独立窗口", "aria-label": "弹出为独立窗口",
-            style: btnStyle, disabled: busy,
+            type: "button",
+            title: detached ? "聚焦独立窗口" : "弹出为独立窗口",
+            "aria-label": detached ? "聚焦独立窗口" : "弹出为独立窗口",
+            style: Object.assign({}, btnStyle, detached ? { color: isDark ? "#93BCD8" : "#537D96" } : {}),
+            disabled: busy,
             onClick: () => { void runAction("detach"); }
           }, iconSvg("detach")),
           h("button", {
-            type: "button", title: forked ? "已收到黑板" : "收到黑板", "aria-label": "收到黑板",
+            type: "button",
+            title: forked ? "已收到黑板" : "收到黑板",
+            "aria-label": forked ? "已收到黑板" : "收到黑板",
             style: Object.assign({}, btnStyle, forked ? { color: isDark ? "#93BCD8" : "#537D96" } : {}),
             disabled: busy,
             onClick: () => { void runAction("fork"); }
           }, iconSvg(forked ? "check" : "fork"))
         ),
-        h("iframe", {
-          src: "/dsh-showcard/view?cardId=" + encodeURIComponent(cardId) + "&theme=" + (isDark ? "dark" : "light"),
-          title: title,
-          sandbox: "allow-scripts allow-forms",
-          style: {
-            width: "100%", height: "340px", border: 0, display: "block",
-            background: isDark ? "#41484E" : "#FCFAF5",
-          }
-        })
+        loadErr
+          ? h("div", {
+              style: {
+                padding: "16px 20px", fontSize: "13px",
+                color: isDark ? "#C5CACE" : "#6B6F73",
+              }
+            }, title + " · " + loadErr)
+          : cardHtml
+            ? h("iframe", {
+                ref: iframeRef,
+                srcDoc: cardHtml,
+                title: title,
+                sandbox: "allow-scripts allow-forms",
+                style: {
+                  width: "100%", height: visibleHeight + "px", border: 0, display: "block",
+                  background: isDark ? "#41484E" : "#FCFAF5",
+                  transition: "height 160ms ease",
+                }
+              })
+            : h("div", {
+                style: {
+                  padding: "20px 24px", fontSize: "13px",
+                  color: isDark ? "#C5CACE" : "#6B6F73",
+                }
+              }, "正在加载卡片…"),
+        hasOverflow && !expanded
+          ? h("div", {
+              "aria-hidden": "true",
+              style: {
+                position: "absolute", left: 0, right: 0, bottom: 0, height: "72px",
+                pointerEvents: "none", zIndex: 8,
+                background: isDark
+                  ? "linear-gradient(to bottom, rgba(65,72,78,0), #41484E 78%)"
+                  : "linear-gradient(to bottom, rgba(252,250,245,0), #FCFAF5 78%)",
+              }
+            })
+          : null,
+        hasOverflow
+          ? h("button", {
+              type: "button",
+              title: expanded ? "收起卡片" : "展开卡片",
+              "aria-label": expanded ? "收起卡片" : "展开卡片",
+              onClick: () => setExpanded((v) => !v),
+              style: {
+                position: "absolute", left: "50%", bottom: "8px", transform: "translateX(-50%)",
+                zIndex: 12, width: "30px", height: "30px", borderRadius: "999px",
+                border: isDark ? "1px solid rgba(225,234,240,0.22)" : "1px solid rgba(122,96,88,0.20)",
+                background: isDark ? "#41484E" : "#FCFAF5",
+                color: isDark ? "#C5CACE" : "#6B6F73",
+                boxShadow: "0 2px 6px rgba(59,61,63,0.10)",
+                cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center",
+                padding: 0,
+              }
+            }, h("span", {
+              style: {
+                display: "inline-flex",
+                transform: expanded ? "rotate(180deg)" : "none",
+                transition: "transform 180ms cubic-bezier(0.16, 1, 0.3, 1)",
+              }
+            }, iconSvg("chevron")))
+          : null
       );
     }
 
@@ -548,6 +750,20 @@ func upsertDSHProfileBundle(pkgPath, bundleName string, add bool) error {
 		next = append(next, bundleName)
 	}
 	profObj["bundles"] = next
+
+	depsObj, _ := doc["dependencies"].(map[string]any)
+	if add {
+		if depsObj == nil {
+			depsObj = map[string]any{}
+			doc["dependencies"] = depsObj
+		}
+		depsObj[bundleName] = "0.1.0"
+	} else if depsObj != nil {
+		if v, ok := depsObj[bundleName].(string); ok && v == "0.1.0" {
+			delete(depsObj, bundleName)
+		}
+	}
+
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err

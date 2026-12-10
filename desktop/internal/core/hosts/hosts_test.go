@@ -50,10 +50,45 @@ func TestHostsDetectInstallAndUninstallInTempDir(t *testing.T) {
 		t.Fatalf("codex Install wiped existing config!")
 	}
 
+	// Verify DSH plugin files use mcpManager.register + srcDoc without recursive mcp-showcard patch
+	dshPatchBytes, err := os.ReadFile(filepath.Join(data, "dsh-plugin", "cordis.patch.yml"))
+	if err != nil {
+		t.Fatalf("read dsh cordis.patch.yml: %v", err)
+	}
+	dshPatch := string(dshPatchBytes)
+	if strings.Contains(dshPatch, "mcp-showcard") || strings.Contains(dshPatch, "e.options.id === 'mcp-showcard'") {
+		t.Fatalf("dsh cordis.patch.yml must not contain recursive mcp-showcard entry:\n%s", dshPatch)
+	}
+	if !strings.Contains(dshPatch, "id: dsh-showcard") || !strings.Contains(dshPatch, "e.options.id !== 'dsh-showcard'") {
+		t.Fatalf("dsh cordis.patch.yml missing safe dsh-showcard entry:\n%s", dshPatch)
+	}
+	dshHostBytes, err := os.ReadFile(filepath.Join(data, "dsh-plugin", "lib", "index.js"))
+	if err != nil {
+		t.Fatalf("read dsh lib/index.js: %v", err)
+	}
+	if !strings.Contains(string(dshHostBytes), "mgr.register('showcard'") {
+		t.Fatalf("dsh lib/index.js missing mcpManager.register('showcard')")
+	}
+	dshClientBytes, err := os.ReadFile(filepath.Join(data, "dsh-plugin", "lib", "client.js"))
+	if err != nil {
+		t.Fatalf("read dsh lib/client.js: %v", err)
+	}
+	if !strings.Contains(string(dshClientBytes), "srcDoc") || !strings.Contains(string(dshClientBytes), "format=json") {
+		t.Fatalf("dsh lib/client.js must fetch format=json and render srcDoc iframe")
+	}
+	desktopPkgBytes, _ := os.ReadFile(filepath.Join(home, ".dsh", "profiles", "desktop", "package.json"))
+	if !strings.Contains(string(desktopPkgBytes), `"dsh-showcard": "0.1.0"`) {
+		t.Fatalf("desktop package.json missing dsh-showcard dependency:\n%s", string(desktopPkgBytes))
+	}
+
 	for _, id := range []string{"antigravity", "codex", "claude-code", "dsh"} {
 		if err := Uninstall(env, id); err != nil {
 			t.Fatalf("Uninstall(%s): %v", id, err)
 		}
+	}
+	desktopPkgAfter, _ := os.ReadFile(filepath.Join(home, ".dsh", "profiles", "desktop", "package.json"))
+	if strings.Contains(string(desktopPkgAfter), `"dsh-showcard"`) {
+		t.Fatalf("desktop package.json still contains dsh-showcard after Uninstall:\n%s", string(desktopPkgAfter))
 	}
 	final := DetectAll(env)
 	for _, h := range final {

@@ -854,6 +854,50 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
   } else {
     bindDataPersist(document);
   }
+  if (isEmbedded) {
+    let lastSentHeight = 0;
+    const reportEmbedHeight = () => {
+      try {
+        const docEl = document.documentElement;
+        const body = document.body;
+        const h = Math.ceil(Math.max(
+          body ? body.scrollHeight : 0,
+          body ? body.getBoundingClientRect().height : 0,
+          docEl ? docEl.scrollHeight : 0
+        ));
+        if (h > 0 && Math.abs(h - lastSentHeight) >= 2) {
+          lastSentHeight = h;
+          window.parent.postMessage({
+            __showcardFrame: true,
+            cardId: META.cardId,
+            action: 'resize',
+            payload: { height: h }
+          }, '*');
+        }
+      } catch (_) {}
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => {
+        reportEmbedHeight();
+        requestAnimationFrame(reportEmbedHeight);
+      });
+    } else {
+      reportEmbedHeight();
+      requestAnimationFrame(reportEmbedHeight);
+    }
+    window.addEventListener('load', () => {
+      reportEmbedHeight();
+      requestAnimationFrame(reportEmbedHeight);
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => reportEmbedHeight());
+      if (document.documentElement) ro.observe(document.documentElement);
+      if (document.body) ro.observe(document.body);
+      else document.addEventListener('DOMContentLoaded', () => {
+        if (document.body) ro.observe(document.body);
+      });
+    }
+  }
   if (!isEmbedded && API && typeof EventSource !== 'undefined') {
     const es = new EventSource(API + '/api/cards/' + encodeURIComponent(META.cardId) + '/events');
     es.addEventListener('state', (ev) => {
@@ -956,9 +1000,21 @@ if (!window.card) {
 // BuildDetachedCardHTML renders a Showcard in viewport sizing mode for embedded mygo ui.WebView windows.
 // Native window chrome is drawn by mygo/ui, so this document renders pure warm-paper card content + SSE live sync.
 func BuildDetachedCardHTML(card CardSnapshot, apiBase string) string {
+	return buildHostedCardHTML(card, apiBase, "viewport")
+}
+
+// BuildInlineEmbedCardHTML renders a Showcard in content sizing mode for inline chat embeds (e.g. DSH toolview).
+func BuildInlineEmbedCardHTML(card CardSnapshot, apiBase string) string {
+	return buildHostedCardHTML(card, apiBase, "content")
+}
+
+func buildHostedCardHTML(card CardSnapshot, apiBase, sizing string) string {
 	theme := card.Theme
 	if theme != "dark" {
 		theme = "light"
+	}
+	if sizing != "content" {
+		sizing = "viewport"
 	}
 	meta := map[string]any{
 		"cardId":        card.ID,
@@ -970,7 +1026,26 @@ func BuildDetachedCardHTML(card CardSnapshot, apiBase string) string {
 	bridge := detachedBridgeScript(meta, apiBase)
 	if isCompleteHTMLDocument(card.HTML) {
 		extraHead := "<style>\n" + HanaThemeVarsCSS + "\n</style>\n" + bridge
-		return spliceCompleteDocument(card.HTML, theme, "viewport", extraHead, card.State)
+		return spliceCompleteDocument(card.HTML, theme, sizing, extraHead, card.State)
+	}
+	if sizing == "content" {
+		return `<!DOCTYPE html>
+<html lang="zh-CN" data-card-sizing="content" data-theme="` + theme + `">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>` + html.EscapeString(card.Title) + `</title>
+<style>
+` + HanaThemeCSS + `
+html, body { margin: 0; padding: 0; background: var(--bg-card); color: var(--text); }
+.sc-embed-body { padding: 24px 24px 26px 24px; }
+</style>
+` + bridge + `
+</head>
+<body>
+  <div class="sc-embed-body">` + card.HTML + `</div>
+</body>
+</html>`
 	}
 	return `<!DOCTYPE html>
 <html lang="zh-CN" data-card-sizing="viewport" data-theme="` + theme + `">

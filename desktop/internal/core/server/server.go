@@ -663,7 +663,7 @@ func (s *Server) handleCardView(w http.ResponseWriter, r *http.Request) {
 	if theme != "dark" && s.opts.Settings != nil && s.opts.Settings.Get().Theme == settings.ThemeMidnight {
 		theme = "dark"
 	}
-	doc := shell.BuildDetachedCardHTML(shell.CardSnapshot{
+	snap := shell.CardSnapshot{
 		ID:            c.ID,
 		Title:         c.Title,
 		HTML:          c.HTML,
@@ -671,7 +671,13 @@ func (s *Server) handleCardView(w http.ResponseWriter, r *http.Request) {
 		StateRevision: c.StateRevision,
 		Pinned:        c.Pinned,
 		Theme:         theme,
-	}, s.BaseURL())
+	}
+	var doc string
+	if r.URL.Query().Get("sizing") == "content" {
+		doc = shell.BuildInlineEmbedCardHTML(snap, s.BaseURL())
+	} else {
+		doc = shell.BuildDetachedCardHTML(snap, s.BaseURL())
+	}
 	var csp string
 	if r.URL.Query().Get("embed") == "1" {
 		csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:"
