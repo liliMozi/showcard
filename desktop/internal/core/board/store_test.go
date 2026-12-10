@@ -1,59 +1,81 @@
 package board
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
 
-func TestBoardStoreLifecycleAndPersistence(t *testing.T) {
+func TestBoardStoreMultiPageAndCollectionV3(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "board.json")
 	st, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
-	changes := 0
-	st.OnChange(func() { changes++ })
-
-	// Reconcile adds live cards in order.
-	doc := st.Reconcile([]string{"c1", "c2", "c3"})
-	if !reflect.DeepEqual(doc.Order, []string{"c1", "c2", "c3"}) {
-		t.Fatalf("Order = %v, want [c1 c2 c3]", doc.Order)
+	// First Reconcile populates Collection AND seeds Home page with live cards.
+	doc := st.Reconcile([]string{"c1", "c2"})
+	if doc.Version != 3 || doc.ActivePageID != "home" || len(doc.Pages) != 1 {
+		t.Fatalf("unexpected initial doc: %+v", doc)
+	}
+	if !reflect.DeepEqual(doc.CollectionOrder, []string{"c1", "c2"}) {
+		t.Fatalf("CollectionOrder = %v, want [c1 c2]", doc.CollectionOrder)
+	}
+	if doc.Pages[0].Root == nil || doc.Pages[0].Root.Kind != "row" {
+		t.Fatalf("expected seeded Home row, got %+v", doc.Pages[0].Root)
 	}
 
-	// Group c2 onto c1 -> creates collapsed folder with [c1, c2], leaves c3 in root.
-	f, doc, err := st.GroupCards("c2", "c1", "阅读卡片")
+	// CreatePage & RenamePage & SetActivePage
+	p2, doc, err := st.CreatePage("研究")
+	if err != nil || p2.Name != "研究" || doc.ActivePageID != p2.ID || len(doc.Pages) != 2 {
+		t.Fatalf("CreatePage failed: p2=%+v doc=%+v err=%v", p2, doc, err)
+	}
+	doc, err = st.AddCardToPage(p2.ID, "c1")
 	if err != nil {
-		t.Fatalf("GroupCards: %v", err)
+		t.Fatalf("AddCardToPage: %v", err)
 	}
-	if !f.Collapsed || f.Name != "阅读卡片" || !reflect.DeepEqual(f.CardIDs, []string{"c1", "c2"}) {
-		t.Fatalf("unexpected folder: %+v", f)
+	// Removing c1 from p2 leaves c1 intact in Collection and on Home.
+	doc, err = st.RemoveCardFromPage(p2.ID, "c1")
+	if err != nil {
+		t.Fatalf("RemoveCardFromPage: %v", err)
 	}
-	if !reflect.DeepEqual(doc.Order, []string{"c3"}) {
-		t.Fatalf("Order after group = %v, want [c3]", doc.Order)
+	if doc.Pages[1].Root != nil || !containsStr(doc.CollectionOrder, "c1") {
+		t.Fatalf("RemoveCardFromPage should keep card in Collection: %+v", doc)
 	}
 
-	// Rename & expand folder.
-	doc, err = st.RenameFolder(f.ID, "精选")
-	if err != nil {
-		t.Fatalf("RenameFolder: %v", err)
+	// SetPageLayout normalizes nested same-axis splits.
+	nested := &LayoutNode{
+		ID:   "r1",
+		Kind: "row",
+		Children: []*LayoutNode{
+			{ID: "s1", Kind: "slot", CardIDs: []string{"c1"}, ActiveCardID: "c1"},
+			{ID: "r2", Kind: "row", Children: []*LayoutNode{{ID: "s2", Kind: "slot", CardIDs: []string{"c2"}, ActiveCardID: "c2"}}, Weights: []float64{1}},
+		},
+		Weights: []float64{1.3, 0.7},
 	}
-	doc, err = st.SetFolderCollapsed(f.ID, false)
-	if err != nil {
-		t.Fatalf("SetFolderCollapsed: %v", err)
-	}
-	if doc.Folders[0].Name != "精选" || doc.Folders[0].Collapsed {
-		t.Fatalf("unexpected folder state: %+v", doc.Folders[0])
+	doc, err = st.SetPageLayout("home", nested)
+	if err != nil || doc.Pages[0].Root == nil || len(doc.Pages[0].Root.Children) != 2 {
+		t.Fatalf("SetPageLayout failed: %+v err=%v", doc, err)
 	}
 
-	// Move c3 into folder at index 0.
-	doc, err = st.MoveCard("c3", f.ID, 0)
-	if err != nil {
-		t.Fatalf("MoveCard: %v", err)
+	// Collection GroupCards does NOT remove cards from Home Chalkboard!
+	f, doc, err := st.GroupCards("c2", "c1", "合集")
+	if err != nil || !f.Collapsed || !reflect.DeepEqual(f.CardIDs, []string{"c1", "c2"}) {
+		t.Fatalf("GroupCards failed: f=%+v err=%v", f, err)
 	}
-	if !reflect.DeepEqual(doc.Folders[0].CardIDs, []string{"c3", "c1", "c2"}) || len(doc.Order) != 0 {
-		t.Fatalf("unexpected move result: %+v", doc)
+	if len(collectTreeCardIDs(doc.Pages[0].Root)) != 2 {
+		t.Fatalf("GroupCards must not remove cards from Chalkboard page")
+	}
+
+	// DeletePage works for p2, refuses deleting last remaining page.
+	doc, err = st.DeletePage(p2.ID)
+	if err != nil || len(doc.Pages) != 1 || doc.ActivePageID != "home" {
+		t.Fatalf("DeletePage failed: doc=%+v err=%v", doc, err)
+	}
+	if _, err := st.DeletePage("home"); !errors.Is(err, ErrLastPage) {
+		t.Fatalf("expected ErrLastPage, got %v", err)
 	}
 
 	// Reopen verifies disk persistence.
@@ -62,28 +84,19 @@ func TestBoardStoreLifecycleAndPersistence(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	reloaded := st2.Get()
-	if len(reloaded.Folders) != 1 || !reflect.DeepEqual(reloaded.Folders[0].CardIDs, []string{"c3", "c1", "c2"}) {
-		t.Fatalf("reloaded doc mismatch: %+v", reloaded)
+	if reloaded.Version != 3 || len(reloaded.Folders) != 1 || len(reloaded.Pages) != 1 {
+		t.Fatalf("reloaded mismatch: %+v", reloaded)
 	}
 
-	// Reconcile prunes deleted c1 and prepends new c4.
-	reconciled := st2.Reconcile([]string{"c4", "c3", "c2"})
-	if !reflect.DeepEqual(reconciled.Folders[0].CardIDs, []string{"c3", "c2"}) {
-		t.Fatalf("reconciled folder cards = %v, want [c3 c2]", reconciled.Folders[0].CardIDs)
-	}
-	if !reflect.DeepEqual(reconciled.Order, []string{"c4"}) {
-		t.Fatalf("reconciled order = %v, want [c4]", reconciled.Order)
-	}
-
-	// DeleteFolder ungroups cards back to root without losing them.
-	ungrouped, err := st2.DeleteFolder(f.ID)
+	// v1 board.json migration
+	v1Path := filepath.Join(t.TempDir(), "v1.json")
+	_ = os.WriteFile(v1Path, []byte(`{"version":1,"order":["a","b"],"folders":[]}`), 0o600)
+	stV1, err := Open(v1Path)
 	if err != nil {
-		t.Fatalf("DeleteFolder: %v", err)
+		t.Fatalf("Open v1: %v", err)
 	}
-	if len(ungrouped.Folders) != 0 || !reflect.DeepEqual(ungrouped.Order, []string{"c3", "c2", "c4"}) {
-		t.Fatalf("ungrouped doc = %+v", ungrouped)
-	}
-	if changes < 4 {
-		t.Fatalf("expected >=4 change notifications, got %d", changes)
+	v1Doc := stV1.Get()
+	if v1Doc.Version != 3 || len(v1Doc.Pages) != 1 || !reflect.DeepEqual(collectTreeCardIDs(v1Doc.Pages[0].Root), []string{"a", "b"}) {
+		t.Fatalf("v1 migration failed: %+v", v1Doc)
 	}
 }

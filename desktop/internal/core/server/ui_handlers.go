@@ -151,6 +151,130 @@ func (s *Server) handleBoardSub(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch parts[0] {
+	case "pages":
+		if len(parts) == 1 {
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+				return
+			}
+			var req struct {
+				Name string `json:"name"`
+			}
+			_ = decodeJSON(r, &req)
+			p, doc, err := s.opts.Board.CreatePage(req.Name)
+			if err != nil {
+				writeBoardErr(w, err)
+				return
+			}
+			s.NotifyBoardChange()
+			writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "page": p, "board": doc})
+			return
+		}
+		pageID := parts[1]
+		if len(parts) == 2 {
+			switch r.Method {
+			case http.MethodPatch:
+				var req struct {
+					Name   *string `json:"name"`
+					Active *bool   `json:"active"`
+				}
+				if err := decodeJSON(r, &req); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				var (
+					doc board.Document
+					err error
+				)
+				if req.Name != nil {
+					doc, err = s.opts.Board.RenamePage(pageID, *req.Name)
+					if err != nil {
+						writeBoardErr(w, err)
+						return
+					}
+				}
+				if req.Active != nil && *req.Active {
+					doc, err = s.opts.Board.SetActivePage(pageID)
+					if err != nil {
+						writeBoardErr(w, err)
+						return
+					}
+				}
+				if req.Name == nil && (req.Active == nil || !*req.Active) {
+					doc = s.opts.Board.Get()
+				}
+				s.NotifyBoardChange()
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board": doc})
+			case http.MethodDelete:
+				doc, err := s.opts.Board.DeletePage(pageID)
+				if err != nil {
+					writeBoardErr(w, err)
+					return
+				}
+				s.NotifyBoardChange()
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board": doc})
+			default:
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+			}
+			return
+		}
+		switch parts[2] {
+		case "layout":
+			if r.Method != http.MethodPut && r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+				return
+			}
+			var req struct {
+				Root *board.LayoutNode `json:"root"`
+			}
+			if err := decodeJSON(r, &req); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			doc, err := s.opts.Board.SetPageLayout(pageID, req.Root)
+			if err != nil {
+				writeBoardErr(w, err)
+				return
+			}
+			s.NotifyBoardChange()
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board": doc})
+		case "cards":
+			if len(parts) == 3 {
+				if r.Method != http.MethodPost {
+					writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+					return
+				}
+				var req struct {
+					CardID string `json:"cardId"`
+				}
+				if err := decodeJSON(r, &req); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				doc, err := s.opts.Board.AddCardToPage(pageID, req.CardID)
+				if err != nil {
+					writeBoardErr(w, err)
+					return
+				}
+				s.NotifyBoardChange()
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board": doc})
+				return
+			}
+			if r.Method != http.MethodDelete {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+				return
+			}
+			doc, err := s.opts.Board.RemoveCardFromPage(pageID, parts[3])
+			if err != nil {
+				writeBoardErr(w, err)
+				return
+			}
+			s.NotifyBoardChange()
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board": doc})
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "unknown page action"})
+		}
+
 	case "events":
 		if r.Method != http.MethodGet {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
@@ -374,6 +498,10 @@ func (s *Server) handleUIAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 
 	case "sample-card":
+		var req struct {
+			PageID string `json:"pageId"`
+		}
+		_ = decodeJSON(r, &req)
 		htmlContent := `<div class="sc-doc"><h1>每加一个零，瓶颈就换一个地方</h1></div>`
 		sampleState := map[string]any{
 			"uiLanguage": "zh",
@@ -405,6 +533,7 @@ func (s *Server) handleUIAction(w http.ResponseWriter, r *http.Request) {
 			writeCardErr(w, err)
 			return
 		}
+		_, _ = s.opts.Board.AddCardToPage(req.PageID, c.ID)
 		vizPath := s.writeVisualizePreview(c)
 		s.NotifyBoardChange()
 		writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "card": c, "viewUrl": s.ViewURL(c), "visualizePath": vizPath})
@@ -505,7 +634,7 @@ func (s *Server) handleUIAssets(w http.ResponseWriter, r *http.Request) {
 
 func writeBoardErr(w http.ResponseWriter, err error) {
 	status := http.StatusBadRequest
-	if errors.Is(err, board.ErrFolderNotFound) {
+	if errors.Is(err, board.ErrFolderNotFound) || errors.Is(err, board.ErrPageNotFound) {
 		status = http.StatusNotFound
 	}
 	writeJSON(w, status, map[string]any{"ok": false, "code": err.Error(), "error": err.Error()})

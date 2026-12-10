@@ -128,6 +128,22 @@ func TestServerEndpointsAndSecurity(t *testing.T) {
 	}
 	authResp.Body.Close()
 
+	// PUT /api/board/pages/home/layout + POST /api/cards/{id}/fork-to-board
+	layoutBody := `{"root":{"id":"s1","kind":"slot","cardIds":["` + minted.Card.ID + `"],"activeCardId":"` + minted.Card.ID + `"}}`
+	lReq, _ := http.NewRequest(http.MethodPut, srv.BaseURL()+"/api/board/pages/home/layout", strings.NewReader(layoutBody))
+	lReq.Header.Set("X-Showcard-Token", srv.Token())
+	lResp, err := http.DefaultClient.Do(lReq)
+	if err != nil || lResp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT /api/board/pages/home/layout failed: err=%v status=%d", err, lResp.StatusCode)
+	}
+	lResp.Body.Close()
+
+	fResp, err := http.Post(srv.BaseURL()+"/api/cards/"+minted.Card.ID+"/fork-to-board", "application/json", nil)
+	if err != nil || fResp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /api/cards/{id}/fork-to-board failed: err=%v status=%d", err, fResp.StatusCode)
+	}
+	fResp.Body.Close()
+
 	// Window action with token
 	wReq, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/api/windows/"+minted.Card.ID+"/minimize", nil)
 	wReq.Header.Set("X-Showcard-Token", srv.Token())

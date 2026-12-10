@@ -357,20 +357,20 @@ html, body { margin: 0; padding: 0; background: transparent; }
   border: 1px solid var(--border);
   background: var(--bg-card);
   color: var(--text-muted);
-  border-radius: 999px;
+  border-radius: 6px;
   padding: 4px 10px;
   font-size: 11.5px;
   font-family: var(--font-ui);
-  line-height: 1.2;
+  line-height: 1.25;
   cursor: pointer;
   box-shadow: 0 1px 3px rgba(0,0,0,0.05);
 }
 .sc-pill:hover { border-color: var(--accent); color: var(--accent); }
-.sc-pill-status {
+.sc-pill:disabled { opacity: 0.6; cursor: default; }
+.sc-pill.is-active {
   color: var(--accent);
   background: var(--accent-light);
-  border-color: rgba(var(--accent-rgb), 0.25);
-  cursor: default;
+  border-color: rgba(var(--accent-rgb), 0.28);
 }
 .sc-body { padding: 24px 24px 26px 24px; }
 .sc-body.sc-body--fullbleed { padding: 0; }
@@ -404,8 +404,8 @@ html[data-theme="dark"] .sc-fold-fade {
 <div class="sc-stage">
 <div id="sc-shell" class="sc-shell">
   <div id="sc-toolbar" class="sc-toolbar">
-    <span id="sc-detached-badge" class="sc-pill sc-pill-status" style="display:none">已拆出独立窗口</span>
-    <button id="sc-detach-btn" type="button" class="sc-pill" title="同体拆出独立窗口">拆出窗口</button>
+    <button id="sc-detach-btn" type="button" class="sc-pill" title="弹出为独立窗口">弹出</button>
+    <button id="sc-fork-btn" type="button" class="sc-pill" title="Fork 一个独立实例放到黑板上">收到黑板</button>
   </div>
   <div id="sc-mount" class="sc-body"><div class="sc-empty">正在加载卡片…</div></div>
   <div class="sc-fold-fade" aria-hidden="true"></div>
@@ -428,7 +428,7 @@ html[data-theme="dark"] .sc-fold-fade {
   const mountEl = document.getElementById('sc-mount');
   const toolbarEl = document.getElementById('sc-toolbar');
   const detachBtn = document.getElementById('sc-detach-btn');
-  const detachedBadge = document.getElementById('sc-detached-badge');
+  const forkBtn = document.getElementById('sc-fork-btn');
   const foldBtn = document.getElementById('sc-fold-btn');
 
   function postToParent(msg) {
@@ -481,9 +481,9 @@ html[data-theme="dark"] .sc-fold-fade {
     reportSize();
   }
   function updateDetachedUi(isDetached) {
-    detachedBadge.style.display = isDetached ? 'inline-block' : 'none';
     toolbarEl.classList.toggle('is-detached', Boolean(isDetached));
-    detachBtn.textContent = isDetached ? '聚焦窗口' : '拆出窗口';
+    detachBtn.classList.toggle('is-active', Boolean(isDetached));
+    detachBtn.textContent = isDetached ? '聚焦窗口' : '弹出';
   }
   function installCardApi() {
     const listeners = new Set();
@@ -638,6 +638,22 @@ html[data-theme="dark"] .sc-fold-fade {
       const res = await callServerTool('card_detach', { cardId: currentCard.cardId });
       if (res.ok) { currentCard.detached = true; updateDetachedUi(true); }
     } finally { detachBtn.disabled = false; }
+  });
+  forkBtn.addEventListener('click', async () => {
+    if (!currentCard || !currentCard.cardId) return;
+    forkBtn.disabled = true;
+    const prevText = forkBtn.textContent;
+    try {
+      const res = await callServerTool('card_fork_to_board', { cardId: currentCard.cardId });
+      if (res.ok) {
+        forkBtn.classList.add('is-active');
+        forkBtn.textContent = '已收到黑板';
+        setTimeout(() => {
+          forkBtn.classList.remove('is-active');
+          forkBtn.textContent = prevText;
+        }, 1600);
+      }
+    } finally { forkBtn.disabled = false; }
   });
   window.addEventListener('message', (event) => {
     const msg = event.data;
@@ -1132,14 +1148,19 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
   }
 }
 ` + selector + ` * { box-sizing: border-box; }
-` + selector + ` .sc-viz-detach {
+` + selector + ` .sc-viz-actions {
   position: absolute;
   top: 10px;
   right: 10px;
   z-index: 20;
   display: none;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+}
+` + selector + ` .sc-viz-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 26px;
   padding: 0 9px;
   border: 1px solid var(--border);
@@ -1150,7 +1171,7 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
   font-size: 11.5px;
   cursor: pointer;
 }
-` + selector + ` .sc-viz-detach:hover {
+` + selector + ` .sc-viz-btn:hover {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--bg-card);
@@ -1167,7 +1188,10 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
 	out.WriteString("</style>\n")
 
 	out.WriteString(`<div id="` + html.EscapeString(rootID) + `" class="sc-viz-root" data-card-sizing="content">`)
-	out.WriteString(`<button type="button" class="sc-viz-detach" id="` + html.EscapeString(rootID) + `-detach" title="在 Showcard 桌面拆窗">拆窗</button>`)
+	out.WriteString(`<div class="sc-viz-actions" id="` + html.EscapeString(rootID) + `-actions">`)
+	out.WriteString(`<button type="button" class="sc-viz-btn" id="` + html.EscapeString(rootID) + `-detach" title="弹出为独立窗口">弹出</button>`)
+	out.WriteString(`<button type="button" class="sc-viz-btn" id="` + html.EscapeString(rootID) + `-fork" title="Fork 一个独立实例放到黑板上">收到黑板</button>`)
+	out.WriteString(`</div>`)
 	if manifestJSON != "" {
 		out.WriteString(`<script type="application/json" data-card-manifest>` + manifestJSON + `</script>`)
 	}
@@ -1181,7 +1205,9 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
 	out.WriteString("  const CARD_ID = " + safeJSON(card.ID) + ";\n")
 	out.WriteString("  const SEED = " + safeJSON(nonNilMap(card.State)) + ";\n")
 	out.WriteString(`  const root = document.getElementById(ROOT_ID);
+  const actionsEl = document.getElementById(ROOT_ID + '-actions');
   const detachBtn = document.getElementById(ROOT_ID + '-detach');
+  const forkBtn = document.getElementById(ROOT_ID + '-fork');
   let state = Object.assign({}, SEED);
   const listeners = new Set();
   function readSaved() {
@@ -1229,14 +1255,24 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
       for (const fn of listeners) { try { fn(state); } catch (_) {} }
     }
   });
-  if (detachBtn && window.openai && typeof window.openai.sendFollowUpMessage === 'function') {
-    detachBtn.style.display = 'inline-flex';
-    detachBtn.addEventListener('click', () => {
-      window.openai.sendFollowUpMessage({
-        prompt: '请调用 showcard 的 card_detach 工具将卡片 ' + CARD_ID + ' 拆窗到桌面',
-        title: '在 Showcard 桌面拆窗'
-      }).catch(() => {});
-    });
+  if (actionsEl && window.openai && typeof window.openai.sendFollowUpMessage === 'function') {
+    actionsEl.style.display = 'inline-flex';
+    if (detachBtn) {
+      detachBtn.addEventListener('click', () => {
+        window.openai.sendFollowUpMessage({
+          prompt: '请调用 showcard 的 card_detach 工具将卡片 ' + CARD_ID + ' 弹出为独立桌面窗口',
+          title: '弹出为独立窗口'
+        }).catch(() => {});
+      });
+    }
+    if (forkBtn) {
+      forkBtn.addEventListener('click', () => {
+        window.openai.sendFollowUpMessage({
+          prompt: '请调用 showcard 的 card_fork_to_board 工具将卡片 ' + CARD_ID + ' Fork 一个独立实例放到黑板上',
+          title: '收到黑板'
+        }).catch(() => {});
+      });
+    }
   }
   if (root) bindDataPersist(root);
 })();

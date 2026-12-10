@@ -1,5 +1,7 @@
-// Pure Showcard 2.0 + Chalkboard layout data model (zero DOM dependencies).
+// Pure Showcard 2.0 + Multi-Page Chalkboard & Collection data model (zero DOM dependencies).
 // Decoupled from HTTP details so alternate host transports can plug in cleanly.
+
+import type { LayoutNode } from "./chalkboard-tree";
 
 export interface CardSummary {
   cardId: string;
@@ -16,6 +18,12 @@ export interface CardSummary {
   embedUrl: string;
 }
 
+export interface BoardPage {
+  id: string;
+  name: string;
+  root: LayoutNode | null;
+}
+
 export interface BoardFolder {
   id: string;
   name: string;
@@ -25,7 +33,9 @@ export interface BoardFolder {
 
 export interface BoardDocument {
   version: number;
-  order: string[];
+  activePageId: string;
+  pages: BoardPage[];
+  collectionOrder: string[];
   folders: BoardFolder[];
 }
 
@@ -43,7 +53,7 @@ export interface BoardSnapshot {
   systemDark: boolean;
 }
 
-export type BoardEntry =
+export type CollectionEntry =
   | { kind: "folder"; folder: BoardFolder; cards: CardSummary[] }
   | { kind: "card"; card: CardSummary };
 
@@ -55,24 +65,31 @@ export function indexCards(cards: readonly CardSummary[]): Map<string, CardSumma
   return map;
 }
 
-export function computeBoardEntries(doc: BoardDocument, cards: readonly CardSummary[]): BoardEntry[] {
+export function getActivePage(doc: BoardDocument): BoardPage | null {
+  if (!doc.pages || doc.pages.length === 0) return null;
+  return doc.pages.find((p) => p.id === doc.activePageId) ?? doc.pages[0];
+}
+
+export function computeCollectionEntries(doc: BoardDocument, cards: readonly CardSummary[]): CollectionEntry[] {
   const byId = indexCards(cards);
   const seen = new Set<string>();
-  const out: BoardEntry[] = [];
+  const out: CollectionEntry[] = [];
 
-  for (const folder of doc.folders) {
+  for (const folder of doc.folders ?? []) {
     const own: CardSummary[] = [];
-    for (const id of folder.cardIds) {
+    for (const id of folder.cardIds ?? []) {
       const c = byId.get(id);
       if (c && !seen.has(id)) {
         seen.add(id);
         own.push(c);
       }
     }
-    out.push({ kind: "folder", folder, cards: own });
+    if (own.length > 0) {
+      out.push({ kind: "folder", folder, cards: own });
+    }
   }
 
-  for (const id of doc.order) {
+  for (const id of doc.collectionOrder ?? []) {
     const c = byId.get(id);
     if (c && !seen.has(id)) {
       seen.add(id);
@@ -94,11 +111,11 @@ export function findCardLocation(
   doc: BoardDocument,
   cardId: string,
 ): { folderId: string; index: number } | null {
-  for (const f of doc.folders) {
+  for (const f of doc.folders ?? []) {
     const idx = f.cardIds.indexOf(cardId);
     if (idx >= 0) return { folderId: f.id, index: idx };
   }
-  const rootIdx = doc.order.indexOf(cardId);
+  const rootIdx = (doc.collectionOrder ?? []).indexOf(cardId);
   if (rootIdx >= 0) return { folderId: "", index: rootIdx };
   return null;
 }

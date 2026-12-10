@@ -7,8 +7,11 @@ import (
 
 func TestShellOutputs(t *testing.T) {
 	mcpHTML := BuildMCPAppShellHTML()
-	if !strings.Contains(mcpHTML, "ui/initialize") || !strings.Contains(mcpHTML, "card_detach") {
-		t.Fatalf("MCP app shell missing bridge hooks")
+	if !strings.Contains(mcpHTML, "ui/initialize") || !strings.Contains(mcpHTML, "card_detach") || !strings.Contains(mcpHTML, "card_fork_to_board") {
+		t.Fatalf("MCP app shell missing bridge hooks (card_detach / card_fork_to_board)")
+	}
+	if !strings.Contains(mcpHTML, ">弹出<") || !strings.Contains(mcpHTML, ">收到黑板<") {
+		t.Fatalf("MCP app shell missing 2-button toolbar labels")
 	}
 	if strings.Contains(mcpHTML, "https://cdn.") {
 		t.Fatalf("MCP app shell must not depend on external CDN")
@@ -67,6 +70,9 @@ func TestShellOutputs(t *testing.T) {
 		}
 		if !strings.Contains(frag, "#sc-viz-") || !strings.Contains(frag, "data-card-state") || !strings.Contains(frag, "--bg-card: #FCFAF5") {
 			t.Fatalf("visualize fragment (%s) missing required Hana tokens or root", tc.name)
+		}
+		if !strings.Contains(frag, "card_detach") || !strings.Contains(frag, "card_fork_to_board") || !strings.Contains(frag, ">弹出<") || !strings.Contains(frag, ">收到黑板<") {
+			t.Fatalf("visualize fragment (%s) missing 2-button actions (弹出 / 收到黑板)", tc.name)
 		}
 	}
 }

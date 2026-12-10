@@ -56,6 +56,9 @@ When the user asks for a visual summary card, comparison table, timeline, PPT sl
    - When running in ChatGPT Work / Codex where inline ` + "`visualize`" + ` display is supported, copy ` + "`visualizePath`" + ` untouched into your thread's writable visualization/work directory if needed (so the conversation can read it), and emit a standalone line in your final response:
      ` + "```text\n\ue200visualize\ue202{\"path\":\"<absolute-path-to-fragment>.html\"}\ue201\n```" + `
    - Do NOT strip or rewrite the Hana warm-paper styling; keep the fragment intact so the card renders inline in authentic Hana style.
+5. **Inline card actions (` + "`弹出`" + ` & ` + "`收到黑板`" + `)**:
+   - Call ` + "`card_detach({ cardId })`" + ` when the user asks to pop a card out into a standalone desktop window.
+   - Call ` + "`card_fork_to_board({ cardId })`" + ` when the user asks to fork a card instance onto their Showcard desktop Chalkboard.
 `
 
 // DetectAll inspects the 4 target Coding Agents read-only.

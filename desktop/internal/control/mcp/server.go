@@ -425,6 +425,25 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"structuredContent": data,
 		}, 0, nil
 
+	case "card_fork_to_board":
+		cardID, _ := args["cardId"].(string)
+		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/fork-to-board", map[string]any{})
+		if err != nil {
+			return nil, 0, err
+		}
+		if status >= 400 || data["ok"] == false {
+			return map[string]any{
+				"isError":           true,
+				"content":           []map[string]any{{"type": "text", "text": fmt.Sprint(data["error"])}},
+				"structuredContent": data,
+			}, 0, nil
+		}
+		forkObj, _ := data["card"].(map[string]any)
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": fmt.Sprintf("Forked %s to Chalkboard as %v (page %v)", cardID, forkObj["cardId"], data["pageId"])}},
+			"structuredContent": data,
+		}, 0, nil
+
 	default:
 		return nil, -32601, fmt.Errorf("unknown tool: %s", name)
 	}
@@ -564,7 +583,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "card_detach",
 			"title":       "Detach Showcard to Standalone Window",
-			"description": "App-only: detach the same card entity into a native desktop window while keeping the inline chat card alive.",
+			"description": "Pop the same card entity out into a native frameless desktop window while keeping the inline chat card alive.",
 			"annotations": safeWrite,
 			"inputSchema": map[string]any{
 				"type":                 "object",
@@ -572,7 +591,20 @@ func toolDefinitions() []map[string]any {
 				"required":             []string{"cardId"},
 				"additionalProperties": false,
 			},
-			"_meta": map[string]any{"ui": map[string]any{"visibility": []string{"app"}}},
+			"_meta": map[string]any{"ui": map[string]any{"visibility": []string{"model", "app"}}},
+		},
+		{
+			"name":        "card_fork_to_board",
+			"title":       "Fork Showcard to Desktop Chalkboard",
+			"description": "Fork an independent Showcard instance preserving current state and place it directly onto the active desktop Chalkboard page.",
+			"annotations": safeWrite,
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"cardId": map[string]any{"type": "string"}},
+				"required":             []string{"cardId"},
+				"additionalProperties": false,
+			},
+			"_meta": map[string]any{"ui": map[string]any{"visibility": []string{"model", "app"}}},
 		},
 	}
 }

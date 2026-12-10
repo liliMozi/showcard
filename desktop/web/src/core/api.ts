@@ -1,7 +1,8 @@
 // Decoupled ShowcardAdapter interface + loopback HTTP/SSE implementation.
 // Swapping this adapter connects the same Chalkboard UI to alternate host transports.
 
-import type { AppSettings, BoardDocument, BoardSnapshot, CardSummary } from "./board-model";
+import type { AppSettings, BoardDocument, BoardPage, BoardSnapshot, CardSummary } from "./board-model";
+import type { LayoutNode } from "./chalkboard-tree";
 
 export interface RecipeItem {
   id: string;
@@ -32,16 +33,27 @@ export interface WindowRuntimeState {
 export interface ShowcardAdapter {
   getBoard(): Promise<BoardSnapshot>;
   subscribeBoard(onRefresh: () => void): () => void;
+  // Multi-page Chalkboard
+  createPage(name: string): Promise<{ board: BoardDocument; page: BoardPage }>;
+  renamePage(pageId: string, name: string): Promise<BoardDocument>;
+  setActivePage(pageId: string): Promise<BoardDocument>;
+  deletePage(pageId: string): Promise<BoardDocument>;
+  savePageLayout(pageId: string, root: LayoutNode | null): Promise<BoardDocument>;
+  addCardToPage(pageId: string, cardId: string): Promise<BoardDocument>;
+  removeCardFromPage(pageId: string, cardId: string): Promise<BoardDocument>;
+  // Evergarden Collection piles
   createFolder(name: string, cardIds?: string[]): Promise<BoardDocument>;
   renameFolder(folderId: string, name: string): Promise<BoardDocument>;
   setFolderCollapsed(folderId: string, collapsed: boolean): Promise<BoardDocument>;
   deleteFolder(folderId: string): Promise<BoardDocument>;
   moveCard(cardId: string, folderId: string, index: number): Promise<BoardDocument>;
   groupCards(sourceCardId: string, targetCardId: string, name?: string): Promise<BoardDocument>;
+  // Cards
   setCardKept(cardId: string, pinned: boolean): Promise<CardSummary>;
   detachCard(cardId: string): Promise<void>;
+  forkCardToBoard(cardId: string): Promise<{ card: CardSummary; board: BoardDocument }>;
   deleteCard(cardId: string): Promise<void>;
-  mintSampleCard(): Promise<void>;
+  mintSampleCard(pageId?: string): Promise<void>;
   openStore(tab?: string): Promise<void>;
   getCard(cardId: string): Promise<{ card: CardSummary; viewUrl: string }>;
   setCardState(cardId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -114,6 +126,43 @@ export class LoopbackAdapter implements ShowcardAdapter {
     };
   }
 
+  async createPage(name: string): Promise<{ board: BoardDocument; page: BoardPage }> {
+    return this.req<{ board: BoardDocument; page: BoardPage }>("POST", "/api/board/pages", { name });
+  }
+
+  async renamePage(pageId: string, name: string): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>("PATCH", `/api/board/pages/${encodeURIComponent(pageId)}`, { name });
+    return res.board;
+  }
+
+  async setActivePage(pageId: string): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>("PATCH", `/api/board/pages/${encodeURIComponent(pageId)}`, { active: true });
+    return res.board;
+  }
+
+  async deletePage(pageId: string): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>("DELETE", `/api/board/pages/${encodeURIComponent(pageId)}`);
+    return res.board;
+  }
+
+  async savePageLayout(pageId: string, root: LayoutNode | null): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>("PUT", `/api/board/pages/${encodeURIComponent(pageId)}/layout`, { root });
+    return res.board;
+  }
+
+  async addCardToPage(pageId: string, cardId: string): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>("POST", `/api/board/pages/${encodeURIComponent(pageId)}/cards`, { cardId });
+    return res.board;
+  }
+
+  async removeCardFromPage(pageId: string, cardId: string): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>(
+      "DELETE",
+      `/api/board/pages/${encodeURIComponent(pageId)}/cards/${encodeURIComponent(cardId)}`,
+    );
+    return res.board;
+  }
+
   async createFolder(name: string, cardIds: string[] = []): Promise<BoardDocument> {
     const res = await this.req<{ board: BoardDocument }>("POST", "/api/board/folders", { name, cardIds });
     return res.board;
@@ -153,12 +202,16 @@ export class LoopbackAdapter implements ShowcardAdapter {
     await this.req("POST", `/api/cards/${encodeURIComponent(cardId)}/detach`, {});
   }
 
+  async forkCardToBoard(cardId: string): Promise<{ card: CardSummary; board: BoardDocument }> {
+    return this.req("POST", `/api/cards/${encodeURIComponent(cardId)}/fork-to-board`, {});
+  }
+
   async deleteCard(cardId: string): Promise<void> {
     await this.req("DELETE", `/api/cards/${encodeURIComponent(cardId)}`);
   }
 
-  async mintSampleCard(): Promise<void> {
-    await this.req("POST", "/api/ui/sample-card", {});
+  async mintSampleCard(pageId?: string): Promise<void> {
+    await this.req("POST", "/api/ui/sample-card", pageId ? { pageId } : {});
   }
 
   async openStore(tab = "recipes"): Promise<void> {

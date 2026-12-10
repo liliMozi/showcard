@@ -439,6 +439,29 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 			"card":   c,
 		})
 
+	case "fork-to-board":
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+			return
+		}
+		fork, err := s.opts.Cards.PinFork(cardID)
+		if err != nil {
+			writeCardErr(w, err)
+			return
+		}
+		doc, _ := s.opts.Board.AddCardToPage("", fork.ID)
+		vizPath := s.writeVisualizePreview(fork)
+		s.NotifyBoardChange()
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"ok":            true,
+			"forkedCardId":  fork.ID,
+			"pageId":        doc.ActivePageID,
+			"card":          fork,
+			"viewUrl":       s.ViewURL(fork),
+			"visualizePath": vizPath,
+			"board":         doc,
+		})
+
 	case "pin":
 		if r.Method != http.MethodPost {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
