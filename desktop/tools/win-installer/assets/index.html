@@ -1,0 +1,1019 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Showcard</title>
+<link rel="stylesheet" href="./continuous-corners.css">
+<style>
+@font-face {
+  font-family: "Young Serif";
+  src: url("./young-serif-showcard.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --paper-card: #FAF8F4;
+  --paper-elev: #FFFFFF;
+  --ink: #2A2724;
+  --ink-soft: #6F6A63;
+  --ink-mute: #9A948B;
+  --hairline: rgba(42, 39, 36, 0.11);
+  --hairline-strong: rgba(42, 39, 36, 0.17);
+  --accent: #537D96;
+  --accent-hover: #476E86;
+  --on-accent: #FAF8F4;
+  --hero-ink: #FAF8F4;
+  --hero-ring: rgba(250, 248, 244, 0.78);
+  --btn-sec-bg: rgba(42, 39, 36, 0.055);
+  --btn-sec-hover: rgba(42, 39, 36, 0.10);
+  --track-bg: rgba(42, 39, 36, 0.11);
+  --err: #B84A39;
+
+  --card-w: 560px;
+  --card-h: 440px;
+  --card-pad: 8px;
+  --hero-h: 308px;
+  --r-card: 20px;
+  --r-hero: 12px;
+  --r-ctrl: 9px;
+  --r-tip: 6px;
+  --r-check: 4px;
+
+  --drop-window: drop-shadow(0 14px 28px rgba(42, 39, 36, 0.18)) drop-shadow(0 2px 6px rgba(42, 39, 36, 0.08));
+  --drop-mark: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.30));
+  --drop-dots: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.42));
+  --drop-tooltip: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.16));
+  --done-title-halo: 0 0 18px rgba(250, 248, 244, 0.94), 0 0 8px rgba(250, 248, 244, 0.96);
+  --t-fast: 160ms;
+  --t-slide: 520ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --font-ui: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-brand: "Young Serif", Georgia, serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+  cursor: default;
+}
+
+body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.card-shell {
+  position: relative;
+  width: var(--card-w);
+  height: var(--card-h);
+  filter: var(--drop-window);
+}
+
+.card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--paper-card);
+  --sq-r: var(--r-card);
+  clip-path: var(--sq);
+  padding: var(--card-pad);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.card-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  pointer-events: none;
+  --sq-r: var(--r-card);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--hairline);
+}
+
+.card::before,
+.card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  background-repeat: repeat;
+}
+
+.card::before {
+  background-color: rgba(255, 255, 255, 0.38);
+  mask-image: url("./textures/paper-rice-mottle-hi.png"),
+              url("./textures/paper-rice-fiber-hi@1x.png"),
+              url("./textures/paper-grain-hi@1x.png");
+  -webkit-mask-image: url("./textures/paper-rice-mottle-hi.png"),
+                      url("./textures/paper-rice-fiber-hi@1x.png"),
+                      url("./textures/paper-grain-hi@1x.png");
+  mask-size: 420px 420px, 720px 720px, 256px 256px;
+  -webkit-mask-size: 420px 420px, 720px 720px, 256px 256px;
+}
+
+.card::after {
+  background-color: rgba(42, 39, 36, 0.045);
+  mask-image: url("./textures/paper-rice-mottle-lo.png"),
+              url("./textures/paper-rice-fiber-lo@1x.png"),
+              url("./textures/paper-grain-lo@1x.png");
+  -webkit-mask-image: url("./textures/paper-rice-mottle-lo.png"),
+                      url("./textures/paper-rice-fiber-lo@1x.png"),
+                      url("./textures/paper-grain-lo@1x.png");
+  mask-size: 420px 420px, 720px 720px, 256px 256px;
+  -webkit-mask-size: 420px 420px, 720px 720px, 256px 256px;
+}
+
+.hero {
+  position: relative;
+  width: 100%;
+  height: var(--hero-h);
+  --sq-r: var(--r-hero);
+  clip-path: var(--sq);
+  overflow: hidden;
+  background: #23282E;
+  flex-shrink: 0;
+  z-index: 2;
+  --app-region: drag;
+  -webkit-app-region: drag;
+}
+
+.slide-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity var(--t-slide) var(--ease);
+  pointer-events: none;
+}
+
+.slide-img.active { opacity: 1; }
+
+.brand-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.brand-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5px solid var(--hero-ring);
+  flex-shrink: 0;
+  background: var(--paper-card);
+  filter: var(--drop-mark);
+}
+
+.brand-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.win-ctrls {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  --app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.win-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: color 320ms var(--ease),
+              opacity var(--t-fast) var(--ease),
+              background var(--t-fast) var(--ease),
+              border-color var(--t-fast) var(--ease);
+}
+
+.win-ctrls.on-dark .win-btn {
+  color: #FAF8F4;
+  opacity: 0.72;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.36));
+}
+.win-ctrls.on-dark .win-btn:hover {
+  opacity: 1;
+  background: rgba(250, 248, 244, 0.20);
+  border-color: rgba(250, 248, 244, 0.30);
+}
+
+.win-ctrls.on-light .win-btn {
+  color: #2A2724;
+  opacity: 0.66;
+  filter: drop-shadow(0 1px 2px rgba(255, 255, 255, 0.45));
+}
+.win-ctrls.on-light .win-btn:hover {
+  opacity: 1;
+  background: rgba(42, 39, 36, 0.12);
+  border-color: rgba(42, 39, 36, 0.18);
+}
+
+.win-btn svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.hero-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  filter: var(--drop-dots);
+  --app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.hero-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(250, 248, 244, 0.50);
+  border: none;
+  cursor: default;
+  transition: width var(--t-fast) var(--ease), background var(--t-fast) var(--ease);
+}
+
+.hero-dot.active {
+  width: 16px;
+  height: 4.5px;
+  background: var(--hero-ink);
+}
+
+.footer {
+  position: relative;
+  z-index: 5;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 18px 16px 8px;
+  --app-region: drag;
+  -webkit-app-region: drag;
+}
+
+.ready-row, .done-row, .micro-check, .err-row {
+  --app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+
+.ready-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.path-box {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 11px;
+  --sq-r: var(--r-ctrl);
+  clip-path: var(--sq);
+  background: var(--paper-elev);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-soft);
+}
+
+.path-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --sq-r: var(--r-ctrl);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--hairline-strong);
+}
+
+.path-box svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  stroke: var(--ink-mute);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.path-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.btn {
+  position: relative;
+  height: 36px;
+  padding: 0 14px;
+  --sq-r: var(--r-ctrl);
+  clip-path: var(--sq);
+  border: 0;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: default;
+  transition: background var(--t-fast) var(--ease);
+}
+
+.btn:disabled { opacity: 0.55; }
+
+.brand-inline {
+  font-family: var(--font-brand);
+  font-weight: 400;
+  font-synthesis: none;
+  font-size: 13.5px;
+  letter-spacing: 0.01em;
+}
+
+.btn-secondary {
+  background: var(--btn-sec-bg);
+  color: var(--ink);
+}
+
+.btn-secondary::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --sq-r: var(--r-ctrl);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--hairline);
+}
+
+.btn-secondary:hover { background: var(--btn-sec-hover); }
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  padding: 0 20px;
+}
+
+.btn-primary:hover { background: var(--accent-hover); }
+
+.installing-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+  padding-top: 4px;
+}
+
+.installing-label {
+  font-size: 13.5px;
+  color: var(--ink-soft);
+  letter-spacing: 0.02em;
+}
+
+.installing-label strong {
+  font-weight: 400;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  margin-left: 6px;
+}
+
+.progress-track {
+  width: 180px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--track-bg);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 180ms var(--ease);
+}
+
+.done-stage {
+  position: relative;
+  width: 100%;
+  height: var(--hero-h);
+  flex-shrink: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 24px;
+  --app-region: drag;
+  -webkit-app-region: drag;
+}
+
+.done-art {
+  width: 196px;
+  height: 196px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+}
+
+.done-title {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  padding-left: 0.35em;
+  color: var(--ink);
+  line-height: 1.25;
+}
+
+.hero.done-hero {
+  background: var(--paper-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.done-hero-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.done-hero-ring {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  --sq-r: var(--r-hero);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--hairline);
+}
+
+.done-title-hero {
+  position: relative;
+  z-index: 2;
+  font-size: 24px;
+  letter-spacing: 0.04em;
+  margin-top: 8px;
+  text-shadow: var(--done-title-halo);
+}
+
+.done-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.done-row .btn-primary { padding: 0 22px; }
+.done-row .btn-secondary { padding: 0 18px; }
+.done-warning {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--ink-mute);
+  line-height: 1.35;
+  padding-top: 2px;
+}
+
+.err-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--err);
+  padding-top: 2px;
+}
+
+.err-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-sm {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.micro-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+}
+
+.micro-brand {
+  font-family: var(--font-brand);
+  font-weight: 400;
+  font-synthesis: none;
+  font-size: 12.5px;
+  letter-spacing: 0.015em;
+  color: var(--ink-mute);
+}
+
+.micro-check {
+  position: absolute;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.check-box {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  --sq-r: var(--r-check);
+  clip-path: var(--sq);
+  background: var(--paper-elev);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--t-fast) var(--ease);
+}
+
+.check-box::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --sq-r: var(--r-check);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--hairline-strong);
+}
+
+.check-box.checked {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.check-box.checked::after { background: var(--accent); }
+
+.check-box svg {
+  width: 9px;
+  height: 9px;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+.tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  pointer-events: none;
+  isolation: isolate;
+  max-width: calc(100vw - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--paper-card);
+  font-size: 11px;
+  line-height: 1.25;
+  padding: 4px 8px;
+  white-space: nowrap;
+  filter: var(--drop-tooltip);
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-fast) var(--ease);
+}
+
+.tip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--r-tip);
+  clip-path: var(--sq);
+  background: var(--ink);
+}
+
+.tip.show {
+  opacity: 1;
+  transform: none;
+}
+</style>
+</head>
+<body>
+  <div class="card-shell">
+    <div class="card" id="card"></div>
+  </div>
+  <div class="tip" id="tip" role="tooltip"></div>
+
+<script>
+const SLIDES = [
+  { src: "./slides/0.jpg", tone: "on-dark" },
+  { src: "./slides/1.jpg", tone: "on-light" },
+  { src: "./slides/2.jpg", tone: "on-dark" },
+  { src: "./slides/3.jpg", tone: "on-light" },
+];
+
+const ICON_MINUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>';
+const ICON_X = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+const ICON_FOLDER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
+const ICON_CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+const rt = () => window.mygo;
+const call = (method, ...args) => rt() ? rt().call(method, ...args) : Promise.reject(new Error("no runtime"));
+
+function pickDoneVariant() {
+  return Math.random() < 0.5 ? "a1" : "f1";
+}
+
+let state = "ready";
+let doneVariant = pickDoneVariant();
+let slideIdx = 0;
+let desktopShortcut = true;
+let launchAtLogin = true;
+let installPath = "";
+let progress = 0;
+let errCode = "";
+let errMsg = "";
+let doneWarning = "";
+let busy = false;
+
+function sampleTopRightTone(imgEl, idx) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = 136;
+    c.height = 77;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(imgEl, 0, 0, c.width, c.height);
+    const data = ctx.getImageData(c.width - 20, 3, 17, 9).data;
+    let lumSum = 0;
+    const n = data.length / 4;
+    const lin = (v) => {
+      const s = v / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    for (let i = 0; i < data.length; i += 4) {
+      lumSum += 0.2126 * lin(data[i]) + 0.7152 * lin(data[i + 1]) + 0.0722 * lin(data[i + 2]);
+    }
+    const tone = lumSum / n >= 0.42 ? "on-light" : "on-dark";
+    if (SLIDES[idx].tone !== tone) {
+      SLIDES[idx].tone = tone;
+      if (state !== "done" && idx === slideIdx) {
+        const ctrls = document.getElementById("win-ctrls");
+        if (ctrls) {
+          ctrls.classList.toggle("on-light", tone === "on-light");
+          ctrls.classList.toggle("on-dark", tone !== "on-light");
+        }
+      }
+    }
+  } catch {}
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function render() {
+  const slidesHTML = SLIDES.map((s, i) =>
+    `<img class="slide-img${i === slideIdx ? " active" : ""}" data-slide-img="${i}" src="${s.src}" alt="">`
+  ).join("");
+  const dotsHTML = SLIDES.map((_, i) =>
+    `<button type="button" class="hero-dot${i === slideIdx ? " active" : ""}" data-slide="${i}" aria-label="幻灯片 ${i + 1}"></button>`
+  ).join("");
+
+  let footerMain = "";
+  let microRight = "";
+
+  if (state === "ready") {
+    if (errMsg) {
+      footerMain = `
+        <div class="err-row">
+          <span class="err-text" data-tip="${escapeHtml(errMsg)}">${escapeHtml(errMsg)}</span>
+          ${errCode === "running"
+            ? `<button type="button" class="btn btn-primary btn-sm" data-action="close-and-retry"${busy ? " disabled" : ""}>关闭旧版并重试</button>`
+            : `<button type="button" class="btn btn-secondary btn-sm" data-action="dismiss-err">返回</button>`}
+        </div>
+      `;
+    } else {
+      footerMain = `
+        <div class="ready-row">
+          <div class="path-box" data-tip="${escapeHtml(installPath)}">
+            ${ICON_FOLDER}
+            <span class="path-text">${escapeHtml(installPath)}</span>
+          </div>
+          <button type="button" class="btn btn-secondary" data-action="browse"${busy ? " disabled" : ""}>更改位置</button>
+          <button type="button" class="btn btn-primary" data-action="install"${busy ? " disabled" : ""}>安装</button>
+        </div>
+      `;
+    }
+    microRight = `
+      <label class="micro-check" data-toggle="shortcut">
+        <span class="check-box${desktopShortcut ? " checked" : ""}">${desktopShortcut ? ICON_CHECK : ""}</span>
+        <span>桌面快捷方式</span>
+      </label>
+    `;
+  } else if (state === "installing") {
+    footerMain = `
+      <div class="installing-center">
+        <div class="installing-label">正在安装…<strong>${Math.round(progress)}%</strong></div>
+        <div class="progress-track"><div class="progress-fill" style="width:${Math.round(progress)}%"></div></div>
+      </div>
+    `;
+  } else {
+    footerMain = `
+      ${doneWarning ? `<div class="done-warning">${escapeHtml(doneWarning)}</div>` : ""}
+      <div class="done-row">
+        <button type="button" class="btn btn-primary" data-action="launch">打开 <span class="brand-inline">Showcard</span></button>
+        <button type="button" class="btn btn-secondary" data-action="close">关闭</button>
+      </div>
+    `;
+    microRight = `
+      <label class="micro-check" data-toggle="autostart">
+        <span class="check-box${launchAtLogin ? " checked" : ""}">${launchAtLogin ? ICON_CHECK : ""}</span>
+        <span>开机自动启动</span>
+      </label>
+    `;
+  }
+
+  const winCtrlsHTML = (tone) => `
+    <div class="win-ctrls ${tone}" id="win-ctrls">
+      <button type="button" class="win-btn" data-action="minimize" aria-label="最小化">${ICON_MINUS}</button>
+      <button type="button" class="win-btn" data-action="close" aria-label="关闭">${ICON_X}</button>
+    </div>
+  `;
+
+  const cardEl = document.getElementById("card");
+  let topHTML = "";
+  if (state === "done") {
+    if (doneVariant === "f1") {
+      topHTML = `
+        <div class="hero done-hero">
+          <img class="done-hero-img" src="./done-parade.webp" alt="">
+          <div class="done-title done-title-hero">安装完成！</div>
+          ${winCtrlsHTML("on-light")}
+          <div class="done-hero-ring" aria-hidden="true"></div>
+        </div>
+      `;
+    } else {
+      topHTML = `
+        <div class="done-stage">
+          ${winCtrlsHTML("on-light")}
+          <img class="done-art" src="./done-popper.webp" alt="">
+          <div class="done-title">安装完成！</div>
+        </div>
+      `;
+    }
+  } else {
+    topHTML = `
+      <div class="hero">
+        ${slidesHTML}
+        <div class="brand-badge">
+          <span class="brand-icon"><img src="./mark.png" alt=""></span>
+        </div>
+        ${winCtrlsHTML(SLIDES[slideIdx].tone)}
+        <div class="hero-dots">${dotsHTML}</div>
+      </div>
+    `;
+  }
+
+  cardEl.innerHTML = `
+    ${topHTML}
+    <div class="footer">
+      ${footerMain}
+      <div class="micro-row">
+        <span class="micro-brand">Showcard</span>
+        ${microRight}
+      </div>
+    </div>
+    <div class="card-ring" aria-hidden="true"></div>
+  `;
+
+  document.querySelectorAll("img[data-slide-img]").forEach((img) => {
+    const i = Number(img.dataset.slideImg);
+    if (img.complete && img.naturalWidth > 0) sampleTopRightTone(img, i);
+    else img.addEventListener("load", () => sampleTopRightTone(img, i), { once: true });
+  });
+}
+
+async function runInstall(closeRunning) {
+  if (busy) return;
+  busy = true;
+  errCode = "";
+  errMsg = "";
+  doneWarning = "";
+  progress = 2;
+  state = "installing";
+  render();
+  try {
+    const res = await call("Installer.Install", installPath, desktopShortcut, closeRunning);
+    if (res && res.ok) {
+      progress = 100;
+      doneVariant = pickDoneVariant();
+      doneWarning = (res && res.warning) ? String(res.warning) : "";
+      state = "done";
+      busy = false;
+      render();
+      return;
+    }
+    errCode = (res && res.code) || "failed";
+    errMsg = (res && res.message) || "安装失败，请检查目标目录权限。";
+    state = "ready";
+  } catch (e) {
+    errCode = "failed";
+    errMsg = (e && e.message) ? String(e.message) : "安装失败，请重试。";
+    state = "ready";
+  }
+  busy = false;
+  render();
+}
+
+document.addEventListener("click", async (e) => {
+  const dot = e.target.closest("[data-slide]");
+  if (dot) {
+    slideIdx = Number(dot.dataset.slide);
+    render();
+    return;
+  }
+  const tog = e.target.closest("[data-toggle]");
+  if (tog) {
+    if (tog.dataset.toggle === "shortcut") desktopShortcut = !desktopShortcut;
+    if (tog.dataset.toggle === "autostart") launchAtLogin = !launchAtLogin;
+    render();
+    return;
+  }
+  const act = e.target.closest("[data-action]");
+  if (!act) return;
+  const a = act.dataset.action;
+  if (a === "minimize") {
+    void call("Installer.Minimize");
+  } else if (a === "close") {
+    void call("Installer.Close", launchAtLogin, state === "done");
+  } else if (a === "browse" && !busy) {
+    busy = true;
+    try {
+      const picked = await call("Installer.Browse");
+      if (picked) {
+        installPath = picked;
+        errCode = "";
+        errMsg = "";
+      }
+    } catch {}
+    busy = false;
+    render();
+  } else if (a === "install") {
+    void runInstall(false);
+  } else if (a === "close-and-retry") {
+    void runInstall(true);
+  } else if (a === "dismiss-err") {
+    errCode = "";
+    errMsg = "";
+    render();
+  } else if (a === "launch") {
+    void call("Installer.Launch", launchAtLogin);
+  }
+});
+
+if (rt() && typeof rt().on === "function") {
+  rt().on("install-progress", (p) => {
+    if (state !== "installing") return;
+    if (p && typeof p.percent === "number") {
+      progress = Math.max(progress, Math.min(99, p.percent));
+      const fill = document.querySelector(".progress-fill");
+      const label = document.querySelector(".installing-label strong");
+      if (fill) fill.style.width = `${Math.round(progress)}%`;
+      if (label) label.textContent = `${Math.round(progress)}%`;
+    }
+  });
+}
+
+(async () => {
+  try {
+    const info = await call("Installer.Init");
+    if (info && info.installDir) installPath = info.installDir;
+  } catch {
+    installPath = "C:\\Users\\User\\AppData\\Local\\Programs\\Showcard";
+    const q = new URLSearchParams(location.search);
+    const qs = q.get("state");
+    if (qs === "ready" || qs === "installing" || qs === "done") state = qs;
+    const qv = q.get("variant");
+    if (qv === "a1" || qv === "f1") doneVariant = qv;
+    const qsl = Number(q.get("slide"));
+    if (!Number.isNaN(qsl) && qsl >= 0 && qsl < SLIDES.length) slideIdx = qsl;
+    const qp = Number(q.get("progress"));
+    if (!Number.isNaN(qp) && qp > 0) progress = Math.min(100, qp);
+  }
+  render();
+})();
+
+setInterval(() => {
+  if (state === "installing") {
+    slideIdx = (slideIdx + 1) % SLIDES.length;
+    render();
+  }
+}, 3600);
+
+const tipEl = document.getElementById("tip");
+let tipTimer = 0;
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipTimer = 0;
+  if (tipEl) tipEl.classList.remove("show");
+}
+document.addEventListener("mouseover", (e) => {
+  const target = e.target && e.target.closest ? e.target.closest("[data-tip]") : null;
+  if (!target || !tipEl) return;
+  const textEl = target.querySelector(".path-text") || target;
+  const text = (target.dataset.tip || "").trim();
+  if (!text || textEl.scrollWidth <= textEl.clientWidth) return;
+  clearTimeout(tipTimer);
+  tipTimer = setTimeout(() => {
+    if (!target.isConnected) return;
+    tipEl.textContent = text;
+    tipEl.style.left = "0px";
+    tipEl.style.top = "0px";
+    const r = target.getBoundingClientRect();
+    const gap = 7;
+    const left = Math.max(gap, Math.min(r.left + r.width / 2 - tipEl.offsetWidth / 2, window.innerWidth - tipEl.offsetWidth - gap));
+    const top = Math.max(gap, r.top - tipEl.offsetHeight - gap);
+    tipEl.style.left = `${left}px`;
+    tipEl.style.top = `${top}px`;
+    tipEl.classList.add("show");
+  }, 500);
+});
+document.addEventListener("mouseout", (e) => {
+  if (e.target && e.target.closest && e.target.closest("[data-tip]")) hideTip();
+});
+window.addEventListener("pointerdown", hideTip, true);
+window.addEventListener("blur", hideTip);
+</script>
+</body>
+</html>

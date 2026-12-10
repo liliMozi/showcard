@@ -1,0 +1,54 @@
+/* Continuous-curvature squircle corners for WKWebView.
+ * Uses clip-path: shape() superellipse(2) cubic Bezier approximation (1.8409R / 0.1499R).
+ */
+
+@property --sq-r {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --sq-w {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+*,
+::before,
+::after {
+  --sq-a: calc(var(--sq-r) * 1.8409);
+  --sq-k: calc(var(--sq-r) * 0.1499);
+  --sq-ia: calc((var(--sq-r) - var(--sq-w)) * 1.8409 + var(--sq-w));
+  --sq-ik: calc((var(--sq-r) - var(--sq-w)) * 0.1499 + var(--sq-w));
+  --sq: shape(from var(--sq-a) 0,
+    hline to calc(100% - var(--sq-a)),
+    curve to 100% var(--sq-a) with calc(100% - var(--sq-k)) 0 / 100% var(--sq-k),
+    vline to calc(100% - var(--sq-a)),
+    curve to calc(100% - var(--sq-a)) 100% with 100% calc(100% - var(--sq-k)) / calc(100% - var(--sq-k)) 100%,
+    hline to var(--sq-a),
+    curve to 0 calc(100% - var(--sq-a)) with var(--sq-k) 100% / 0 calc(100% - var(--sq-k)),
+    vline to var(--sq-a),
+    curve to var(--sq-a) 0 with 0 var(--sq-k) / var(--sq-k) 0,
+    close);
+  --sq-ring: shape(evenodd from var(--sq-a) 0,
+    hline to calc(100% - var(--sq-a)),
+    curve to 100% var(--sq-a) with calc(100% - var(--sq-k)) 0 / 100% var(--sq-k),
+    vline to calc(100% - var(--sq-a)),
+    curve to calc(100% - var(--sq-a)) 100% with 100% calc(100% - var(--sq-k)) / calc(100% - var(--sq-k)) 100%,
+    hline to var(--sq-a),
+    curve to 0 calc(100% - var(--sq-a)) with var(--sq-k) 100% / 0 calc(100% - var(--sq-k)),
+    vline to var(--sq-a),
+    curve to var(--sq-a) 0 with 0 var(--sq-k) / var(--sq-k) 0,
+    close,
+    move to var(--sq-ia) var(--sq-w),
+    hline to calc(100% - var(--sq-ia)),
+    curve to calc(100% - var(--sq-w)) var(--sq-ia) with calc(100% - var(--sq-ik)) var(--sq-w) / calc(100% - var(--sq-w)) var(--sq-ik),
+    vline to calc(100% - var(--sq-ia)),
+    curve to calc(100% - var(--sq-ia)) calc(100% - var(--sq-w)) with calc(100% - var(--sq-w)) calc(100% - var(--sq-ik)) / calc(100% - var(--sq-ik)) calc(100% - var(--sq-w)),
+    hline to var(--sq-ia),
+    curve to var(--sq-w) calc(100% - var(--sq-ia)) with var(--sq-ik) calc(100% - var(--sq-w)) / var(--sq-w) calc(100% - var(--sq-ik)),
+    vline to var(--sq-ia),
+    curve to var(--sq-ia) var(--sq-w) with var(--sq-w) var(--sq-ik) / var(--sq-ik) var(--sq-w),
+    close);
+}

@@ -1,5 +1,8 @@
 build/
+dist/
 .mygo/
 *.app/
 *.dmg
 *.exe
+*.syso
+tools/win-installer/cmd/*/*.syso

@@ -23,4 +23,7 @@ CGO_ENABLED=0 go build -o build/showcard-desktop .
 
 # Run headless daemon or inspect CLI
 ./build/showcard-desktop ctl --help
+
+# Cross-build Windows x64 graphical installer & portable archive
+sh tools/win-installer/build.sh --version 0.1.0-beta --out dist
 ```
