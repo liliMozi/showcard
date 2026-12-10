@@ -1,0 +1,516 @@
+package mcp
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+
+	"showcard-desktop/internal/core/shell"
+)
+
+const (
+	CardResourceURI = "ui://showcard/card.html"
+	CardMIMEType    = "text/html;profile=mcp-app"
+)
+
+// Caller abstracts HTTP JSON calls to the local Showcard companion daemon.
+type Caller interface {
+	DoJSON(method, path string, reqBody any) (status int, data map[string]any, err error)
+}
+
+// Server implements a pure-stdlib stdio JSON-RPC 2.0 MCP Apps server.
+type Server struct {
+	in         io.Reader
+	out        io.Writer
+	outMu      sync.Mutex
+	caller     Caller
+	clientName string
+}
+
+// New creates a stdio MCP Apps server.
+func New(in io.Reader, out io.Writer, caller Caller) *Server {
+	return &Server{in: in, out: out, caller: caller}
+}
+
+type rpcRequest struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+// Serve reads newline-delimited JSON-RPC messages until EOF.
+func (s *Server) Serve() error {
+	br := bufio.NewReaderSize(s.in, 256*1024)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimSpace(string(line))
+			if trimmed != "" {
+				var req rpcRequest
+				if jerr := json.Unmarshal([]byte(trimmed), &req); jerr != nil {
+					s.writeError(nil, -32700, "parse error: "+jerr.Error())
+				} else {
+					s.handle(req)
+				}
+			}
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+func (s *Server) writeRaw(v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	_, _ = s.out.Write(append(b, '\n'))
+}
+
+func (s *Server) writeResult(id json.RawMessage, result any) {
+	s.writeRaw(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+func (s *Server) writeError(id json.RawMessage, code int, msg string) {
+	m := map[string]any{"jsonrpc": "2.0", "error": map[string]any{"code": code, "message": msg}}
+	if len(id) > 0 {
+		m["id"] = id
+	}
+	s.writeRaw(m)
+}
+
+func (s *Server) handle(req rpcRequest) {
+	isNotif := len(req.ID) == 0 || string(req.ID) == "null"
+
+	switch req.Method {
+	case "initialize":
+		var p struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ClientInfo      struct {
+				Name string `json:"name"`
+			} `json:"clientInfo"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.ClientInfo.Name != "" {
+			s.clientName = p.ClientInfo.Name
+		}
+		ver := p.ProtocolVersion
+		switch ver {
+		case "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05":
+		default:
+			ver = "2025-06-18"
+		}
+		s.writeResult(req.ID, map[string]any{
+			"protocolVersion": ver,
+			"capabilities": map[string]any{
+				"tools":     map[string]any{},
+				"resources": map[string]any{},
+			},
+			"serverInfo": map[string]any{
+				"name":    "showcard",
+				"version": "0.1.0",
+			},
+			"instructions": "When presenting structured comparisons, reading digests, or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first to load installed Showcard recipes and warm-paper House Style tokens, then call show_card.",
+		})
+
+	case "notifications/initialized", "notifications/cancelled":
+		return
+
+	case "ping":
+		if !isNotif {
+			s.writeResult(req.ID, map[string]any{})
+		}
+
+	case "tools/list":
+		s.writeResult(req.ID, map[string]any{"tools": toolDefinitions()})
+
+	case "resources/list":
+		s.writeResult(req.ID, map[string]any{
+			"resources": []map[string]any{
+				{
+					"uri":         CardResourceURI,
+					"name":        "Showcard Inline Shell",
+					"description": "Warm-paper Showcard inline renderer with fold/expand and same-entity Detach",
+					"mimeType":    CardMIMEType,
+					"_meta":       map[string]any{"ui": map[string]any{"prefersBorder": false}},
+				},
+			},
+		})
+
+	case "resources/read":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		if p.URI != CardResourceURI {
+			s.writeError(req.ID, -32602, "unknown resource uri: "+p.URI)
+			return
+		}
+		s.writeResult(req.ID, map[string]any{
+			"contents": []map[string]any{
+				{
+					"uri":      CardResourceURI,
+					"mimeType": CardMIMEType,
+					"text":     shell.BuildMCPAppShellHTML(),
+					"_meta":    map[string]any{"ui": map[string]any{"prefersBorder": false}},
+				},
+			},
+		})
+
+	case "tools/call":
+		var p struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			s.writeError(req.ID, -32602, "invalid tool call params")
+			return
+		}
+		res, rpcCode, err := s.callTool(p.Name, p.Arguments)
+		if err != nil {
+			if rpcCode != 0 {
+				s.writeError(req.ID, rpcCode, err.Error())
+				return
+			}
+			s.writeResult(req.ID, map[string]any{
+				"isError": true,
+				"content": []map[string]any{{"type": "text", "text": err.Error()}},
+			})
+			return
+		}
+		s.writeResult(req.ID, res)
+
+	default:
+		if !isNotif {
+			s.writeError(req.ID, -32601, "method not found: "+req.Method)
+		}
+	}
+}
+
+func (s *Server) callTool(name string, args map[string]any) (map[string]any, int, error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	switch name {
+	case "list_recipes":
+		status, data, err := s.caller.DoJSON(http.MethodGet, "/api/recipes?installed=true", nil)
+		if err != nil || status >= 400 {
+			return nil, 0, fmt.Errorf("failed to list recipes: %v", err)
+		}
+		b, _ := json.MarshalIndent(data["recipes"], "", "  ")
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": string(b)}},
+			"structuredContent": data,
+		}, 0, nil
+
+	case "get_card_recipe":
+		recipeID, _ := args["recipeId"].(string)
+		var out strings.Builder
+		out.WriteString(shell.HouseStyleGuide)
+		sc := map[string]any{"houseStyle": shell.HouseStyleGuide}
+		if strings.TrimSpace(recipeID) != "" {
+			status, data, err := s.caller.DoJSON(http.MethodGet, "/api/recipes/"+url.PathEscape(recipeID), nil)
+			if err == nil && status == http.StatusOK {
+				if rec, ok := data["recipe"].(map[string]any); ok {
+					out.WriteString("\n\n## Recipe: ")
+					out.WriteString(fmt.Sprint(rec["name"]))
+					out.WriteString("\n")
+					out.WriteString(fmt.Sprint(rec["instructions"]))
+					out.WriteString("\n\n### Reference Template HTML\n```html\n")
+					out.WriteString(fmt.Sprint(rec["templateHtml"]))
+					out.WriteString("\n```\n")
+					sc["recipe"] = rec
+				}
+			}
+		} else {
+			status, data, err := s.caller.DoJSON(http.MethodGet, "/api/recipes?installed=true", nil)
+			if err == nil && status == http.StatusOK {
+				if list, ok := data["recipes"].([]any); ok && len(list) > 0 {
+					out.WriteString("\n\n## Installed Recipes\n")
+					for _, raw := range list {
+						if rec, ok := raw.(map[string]any); ok {
+							out.WriteString(fmt.Sprintf("- %s (%s): %s\n", rec["id"], rec["name"], rec["summary"]))
+						}
+					}
+					sc["installedRecipes"] = list
+				}
+			}
+		}
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": out.String()}},
+			"structuredContent": sc,
+		}, 0, nil
+
+	case "show_card":
+		src := s.clientName
+		if src == "" {
+			src = "mcp"
+		}
+		payload := map[string]any{
+			"title":            args["title"],
+			"html":             args["html"],
+			"state":            args["state"],
+			"preferredWidthPx": args["preferredWidthPx"],
+			"recipeId":         args["recipeId"],
+			"sourceClient":     src,
+		}
+		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards", payload)
+		if err != nil {
+			return nil, 0, err
+		}
+		if status >= 400 || data["ok"] == false {
+			return map[string]any{
+				"isError":           true,
+				"content":           []map[string]any{{"type": "text", "text": fmt.Sprintf("Failed to mint card: %v", data["error"])}},
+				"structuredContent": data,
+			}, 0, nil
+		}
+		cardObj, _ := data["card"].(map[string]any)
+		viewURL, _ := data["viewUrl"].(string)
+		sc := map[string]any{
+			"cardId":           cardObj["cardId"],
+			"title":            cardObj["title"],
+			"html":             cardObj["html"],
+			"state":            cardObj["state"],
+			"stateRevision":    cardObj["stateRevision"],
+			"preferredWidthPx": cardObj["preferredWidthPx"],
+			"detached":         cardObj["detached"],
+			"viewUrl":          viewURL,
+		}
+		return map[string]any{
+			"content": []map[string]any{{
+				"type": "text",
+				"text": fmt.Sprintf("Showcard %q minted (%v). Detached view: %s", cardObj["title"], cardObj["cardId"], viewURL),
+			}},
+			"structuredContent": sc,
+			"_meta":             showCardMeta(),
+		}, 0, nil
+
+	case "update_card":
+		cardID, _ := args["cardId"].(string)
+		status, data, err := s.caller.DoJSON(http.MethodPut, "/api/cards/"+url.PathEscape(cardID), map[string]any{
+			"title": args["title"],
+			"html":  args["html"],
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		if status >= 400 || data["ok"] == false {
+			return map[string]any{
+				"isError":           true,
+				"content":           []map[string]any{{"type": "text", "text": fmt.Sprintf("Failed to update card: %v", data["error"])}},
+				"structuredContent": data,
+			}, 0, nil
+		}
+		cardObj, _ := data["card"].(map[string]any)
+		viewURL, _ := data["viewUrl"].(string)
+		sc := map[string]any{
+			"cardId":           cardObj["cardId"],
+			"title":            cardObj["title"],
+			"html":             cardObj["html"],
+			"state":            cardObj["state"],
+			"stateRevision":    cardObj["stateRevision"],
+			"preferredWidthPx": cardObj["preferredWidthPx"],
+			"detached":         cardObj["detached"],
+			"viewUrl":          viewURL,
+		}
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": fmt.Sprintf("Updated Showcard %v (rev %v).", cardObj["cardId"], cardObj["stateRevision"])}},
+			"structuredContent": sc,
+			"_meta":             showCardMeta(),
+		}, 0, nil
+
+	case "card_hydrate":
+		cardID, _ := args["cardId"].(string)
+		status, data, err := s.caller.DoJSON(http.MethodGet, "/api/cards/"+url.PathEscape(cardID), nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		if status >= 400 || data["ok"] == false {
+			return map[string]any{
+				"isError":           true,
+				"content":           []map[string]any{{"type": "text", "text": fmt.Sprint(data["error"])}},
+				"structuredContent": data,
+			}, 0, nil
+		}
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": "Hydrated " + cardID}},
+			"structuredContent": data,
+		}, 0, nil
+
+	case "card_state_set":
+		cardID, _ := args["cardId"].(string)
+		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/state", map[string]any{
+			"key":     args["key"],
+			"value":   args["value"],
+			"state":   args["state"],
+			"replace": args["replace"],
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		if status >= 400 || data["ok"] == false {
+			return map[string]any{
+				"isError":           true,
+				"content":           []map[string]any{{"type": "text", "text": fmt.Sprint(data["error"])}},
+				"structuredContent": data,
+			}, 0, nil
+		}
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": fmt.Sprintf("State updated for %s (rev %v)", cardID, data["stateRevision"])}},
+			"structuredContent": data,
+		}, 0, nil
+
+	case "card_detach":
+		cardID, _ := args["cardId"].(string)
+		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/detach", map[string]any{})
+		if err != nil {
+			return nil, 0, err
+		}
+		if status >= 400 || data["ok"] == false {
+			return map[string]any{
+				"isError":           true,
+				"content":           []map[string]any{{"type": "text", "text": fmt.Sprint(data["error"])}},
+				"structuredContent": data,
+			}, 0, nil
+		}
+		return map[string]any{
+			"content":           []map[string]any{{"type": "text", "text": fmt.Sprintf("Detached %s: %v", cardID, data["viewUrl"])}},
+			"structuredContent": data,
+		}, 0, nil
+
+	default:
+		return nil, -32601, fmt.Errorf("unknown tool: %s", name)
+	}
+}
+
+func showCardMeta() map[string]any {
+	return map[string]any{
+		"ui": map[string]any{
+			"resourceUri": CardResourceURI,
+			"visibility":  []string{"model", "app"},
+		},
+		"ui/resourceUri":        CardResourceURI,
+		"openai/outputTemplate": CardResourceURI,
+	}
+}
+
+func toolDefinitions() []map[string]any {
+	readOnly := map[string]any{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+	safeWrite := map[string]any{"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false}
+	return []map[string]any{
+		{
+			"name":        "list_recipes",
+			"title":       "List Installed Showcard Recipes",
+			"description": "List all Showcard recipes currently installed in the local Showcard Recipe Store.",
+			"annotations": readOnly,
+			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+		},
+		{
+			"name":        "get_card_recipe",
+			"title":       "Get Showcard House Style & Recipe",
+			"description": "Load the warm-paper Showcard House Style CSS variables and optionally a specific installed recipe's instructions and template HTML.",
+			"annotations": readOnly,
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"recipeId": map[string]any{"type": "string", "description": "Optional recipe ID from list_recipes"},
+				},
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "show_card",
+			"title":       "Render Interactive Showcard",
+			"description": "Mint and render an interactive warm-paper Showcard inline in chat and sync it to the local Showcard companion app for same-entity Detach.",
+			"annotations": safeWrite,
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"title":            map[string]any{"type": "string"},
+					"html":             map[string]any{"type": "string"},
+					"state":            map[string]any{"type": "object"},
+					"preferredWidthPx": map[string]any{"type": "number"},
+					"recipeId":         map[string]any{"type": "string"},
+				},
+				"required":             []string{"title", "html"},
+				"additionalProperties": false,
+			},
+			"_meta": showCardMeta(),
+		},
+		{
+			"name":        "update_card",
+			"title":       "Hot-Update Showcard HTML",
+			"description": "Update an existing Showcard's HTML or title in place while preserving its entity ID and persisted state.",
+			"annotations": safeWrite,
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"cardId": map[string]any{"type": "string"},
+					"title":  map[string]any{"type": "string"},
+					"html":   map[string]any{"type": "string"},
+				},
+				"required":             []string{"cardId", "html"},
+				"additionalProperties": false,
+			},
+			"_meta": showCardMeta(),
+		},
+		{
+			"name":        "card_hydrate",
+			"title":       "Hydrate Showcard State",
+			"description": "App-only: fetch latest card HTML, state, revision, and detached status from the local daemon.",
+			"annotations": readOnly,
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"cardId": map[string]any{"type": "string"}},
+				"required":             []string{"cardId"},
+				"additionalProperties": false,
+			},
+			"_meta": map[string]any{"ui": map[string]any{"visibility": []string{"app"}}},
+		},
+		{
+			"name":        "card_state_set",
+			"title":       "Update Showcard State",
+			"description": "App-only: persist a state key or full state object to the local daemon.",
+			"annotations": safeWrite,
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"cardId":  map[string]any{"type": "string"},
+					"key":     map[string]any{"type": "string"},
+					"value":   map[string]any{},
+					"state":   map[string]any{"type": "object"},
+					"replace": map[string]any{"type": "boolean"},
+				},
+				"required":             []string{"cardId"},
+				"additionalProperties": false,
+			},
+			"_meta": map[string]any{"ui": map[string]any{"visibility": []string{"app"}}},
+		},
+		{
+			"name":        "card_detach",
+			"title":       "Detach Showcard to Standalone Window",
+			"description": "App-only: detach the same card entity into a native desktop window while keeping the inline chat card alive.",
+			"annotations": safeWrite,
+			"inputSchema": map[string]any{
+				"type":                 "object",
+				"properties":           map[string]any{"cardId": map[string]any{"type": "string"}},
+				"required":             []string{"cardId"},
+				"additionalProperties": false,
+			},
+			"_meta": map[string]any{"ui": map[string]any{"visibility": []string{"app"}}},
+		},
+	}
+}
