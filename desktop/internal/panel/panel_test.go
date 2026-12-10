@@ -32,6 +32,15 @@ func TestNativePanelHeadlessInteractions(t *testing.T) {
 		},
 	}, TabCards)
 
+	if brandMarkImage() == nil {
+		t.Fatalf("expected embedded brand_mark.png to decode")
+	}
+	for _, r := range recipes.Catalog() {
+		if recipeArtworkImage(r.ID) == nil {
+			t.Fatalf("expected embedded recipe artwork for %s", r.ID)
+		}
+	}
+
 	tester := ui.NewTester(p.View, 980, 660)
 
 	// 1. Mint a sample card from the empty state
@@ -56,6 +65,10 @@ func TestNativePanelHeadlessInteractions(t *testing.T) {
 	}
 	if p.activeTab.Peek() != TabStore {
 		t.Fatalf("expected activeTab=%q, got %q", TabStore, p.activeTab.Peek())
+	}
+	// Filter to Dev Tools so uninstalled recipes are visible at the top of the scroll viewport
+	if err := tester.Click("开发工具"); err != nil {
+		t.Fatalf("click dev category: %v", err)
 	}
 	beforeInstalled := len(recipes.Installed())
 	if err := tester.Click("安装"); err != nil {

@@ -319,18 +319,26 @@ func (p *Panel) renderTitlebar() {
 			s.Align(s.Center),
 			s.Justify(s.Center),
 		)).Children(func() {
-			ui.Box().Style(s.Dynamic(func() s.Attr {
-				pal := p.pal()
-				return s.Of(
-					s.Width(20), s.Height(20), s.Radius(6),
-					s.Background(pal.accent),
-					s.Align(s.Center), s.Justify(s.Center),
-				)
-			})).Children(func() {
-				ui.Icon(svgLayers).Style(s.Dynamic(func() s.Attr {
-					return s.Of(s.Width(12), s.Height(12), s.TextColor(p.pal().onAccent))
-				}))
-			})
+			if mark := brandMarkImage(); mark != nil {
+				m := mark
+				ui.Image(func() ui.ImageSource { return m }).Style(s.Of(
+					s.Width(22), s.Height(22), s.Radius(11),
+					s.Overflow(s.Clip),
+				))
+			} else {
+				ui.Box().Style(s.Dynamic(func() s.Attr {
+					pal := p.pal()
+					return s.Of(
+						s.Width(20), s.Height(20), s.Radius(6),
+						s.Background(pal.accent),
+						s.Align(s.Center), s.Justify(s.Center),
+					)
+				})).Children(func() {
+					ui.Icon(svgLayers).Style(s.Dynamic(func() s.Attr {
+						return s.Of(s.Width(12), s.Height(12), s.TextColor(p.pal().onAccent))
+					}))
+				})
+			}
 			ui.Text("Showcard").Style(s.Dynamic(func() s.Attr {
 				pal := p.pal()
 				return s.Of(s.FontSize(17), s.FontWeight(s.Semibold), s.TextColor(pal.brandColor))

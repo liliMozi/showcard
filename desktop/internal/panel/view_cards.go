@@ -173,7 +173,7 @@ func (p *Panel) statusPill(label string, accent bool) {
 }
 
 func (p *Panel) mintSampleCard() {
-	rec, ok := p.be.Recipes.Get("editorial-ladder")
+	rec, ok := p.be.Recipes.Get("hana-folio-comparison")
 	if !ok {
 		return
 	}

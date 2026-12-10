@@ -122,7 +122,7 @@ func (s *Server) handle(req rpcRequest) {
 				"name":    "showcard",
 				"version": "0.1.0",
 			},
-			"instructions": "When presenting structured comparisons, reading digests, or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first to load installed Showcard recipes and warm-paper House Style tokens, then call show_card.",
+			"instructions": "When presenting structured comparisons, reading digests, timelines, slide decks (PPT), or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first. For installed official Hana templates (castMode: 'state', e.g. hana-folio-comparison, hana-folio-overview, hana-folio-timeline, hana-folio-slides, hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note), call show_card({ title, recipeId, state }) directly without passing html. For custom cards, pass html using warm-paper CSS variables.",
 		})
 
 	case "notifications/initialized", "notifications/cancelled":
@@ -209,10 +209,11 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 		if err != nil || status >= 400 {
 			return nil, 0, fmt.Errorf("failed to list recipes: %v", err)
 		}
-		b, _ := json.MarshalIndent(data["recipes"], "", "  ")
+		compact := compactRecipeSummaries(data["recipes"])
+		b, _ := json.MarshalIndent(compact, "", "  ")
 		return map[string]any{
 			"content":           []map[string]any{{"type": "text", "text": string(b)}},
-			"structuredContent": data,
+			"structuredContent": map[string]any{"ok": true, "recipes": compact},
 		}, 0, nil
 
 	case "get_card_recipe":
@@ -228,23 +229,44 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 					out.WriteString(fmt.Sprint(rec["name"]))
 					out.WriteString("\n")
 					out.WriteString(fmt.Sprint(rec["instructions"]))
-					out.WriteString("\n\n### Reference Template HTML\n```html\n")
-					out.WriteString(fmt.Sprint(rec["templateHtml"]))
-					out.WriteString("\n```\n")
-					sc["recipe"] = rec
+					castMode, _ := rec["castMode"].(string)
+					if castMode == "state" {
+						out.WriteString("\n\n### How to Cast\nCall `show_card` with `{ \"title\": \"...\", \"recipeId\": \"")
+						out.WriteString(fmt.Sprint(rec["id"]))
+						out.WriteString("\", \"state\": { ... } }` — do NOT pass `html`; the host injects the official template automatically.\n")
+						if sample, ok := rec["sampleState"]; ok && sample != nil {
+							if sb, err := json.MarshalIndent(sample, "", "  "); err == nil {
+								out.WriteString("\n### Example State JSON\n```json\n")
+								out.Write(sb)
+								out.WriteString("\n```\n")
+							}
+						}
+						recCopy := map[string]any{}
+						for k, v := range rec {
+							if k == "templateHtml" {
+								continue
+							}
+							recCopy[k] = v
+						}
+						sc["recipe"] = recCopy
+					} else {
+						out.WriteString("\n\n### Reference Template HTML\n```html\n")
+						out.WriteString(fmt.Sprint(rec["templateHtml"]))
+						out.WriteString("\n```\n")
+						sc["recipe"] = rec
+					}
 				}
 			}
 		} else {
 			status, data, err := s.caller.DoJSON(http.MethodGet, "/api/recipes?installed=true", nil)
 			if err == nil && status == http.StatusOK {
-				if list, ok := data["recipes"].([]any); ok && len(list) > 0 {
+				compact := compactRecipeSummaries(data["recipes"])
+				if len(compact) > 0 {
 					out.WriteString("\n\n## Installed Recipes\n")
-					for _, raw := range list {
-						if rec, ok := raw.(map[string]any); ok {
-							out.WriteString(fmt.Sprintf("- %s (%s): %s\n", rec["id"], rec["name"], rec["summary"]))
-						}
+					for _, rec := range compact {
+						out.WriteString(fmt.Sprintf("- %s (%s, castMode=%s): %s\n", rec["id"], rec["name"], rec["castMode"], rec["summary"]))
 					}
-					sc["installedRecipes"] = list
+					sc["installedRecipes"] = compact
 				}
 			}
 		}
@@ -396,6 +418,34 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 	}
 }
 
+func compactRecipeSummaries(raw any) []map[string]any {
+	list, ok := raw.([]any)
+	if !ok {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(list))
+	for _, item := range list {
+		rec, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		castMode, _ := rec["castMode"].(string)
+		if castMode == "" {
+			castMode = "html"
+		}
+		out = append(out, map[string]any{
+			"id":       rec["id"],
+			"name":     rec["name"],
+			"summary":  rec["summary"],
+			"category": rec["category"],
+			"author":   rec["author"],
+			"castMode": castMode,
+			"tags":     rec["tags"],
+		})
+	}
+	return out
+}
+
 func showCardMeta() map[string]any {
 	return map[string]any{
 		"ui": map[string]any{
@@ -434,18 +484,18 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "show_card",
 			"title":       "Render Interactive Showcard",
-			"description": "Mint and render an interactive warm-paper Showcard inline in chat and sync it to the local Showcard companion app for same-entity Detach.",
+			"description": "Mint and render an interactive warm-paper Showcard inline in chat and sync it to the local Showcard companion app for same-entity Detach. Pass either recipeId + state (to cast an official installed Hana template directly) or custom html.",
 			"annotations": safeWrite,
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"title":            map[string]any{"type": "string"},
-					"html":             map[string]any{"type": "string"},
-					"state":            map[string]any{"type": "object"},
+					"html":             map[string]any{"type": "string", "description": "Optional when recipeId points to a state-driven official template"},
+					"state":            map[string]any{"type": "object", "description": "Initial card state (required for state-driven Hana Folio / Magic Cards templates)"},
 					"preferredWidthPx": map[string]any{"type": "number"},
-					"recipeId":         map[string]any{"type": "string"},
+					"recipeId":         map[string]any{"type": "string", "description": "Installed recipe ID from list_recipes"},
 				},
-				"required":             []string{"title", "html"},
+				"required":             []string{"title"},
 				"additionalProperties": false,
 			},
 			"_meta": showCardMeta(),

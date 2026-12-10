@@ -50,6 +50,19 @@ func TestMCPServerRoundTripAndRecipeSync(t *testing.T) {
 	write(map[string]any{"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": map[string]any{"uri": CardResourceURI}})
 	write(map[string]any{"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": map[string]any{"name": "list_recipes", "arguments": map[string]any{}}})
 	write(map[string]any{"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": map[string]any{"name": "show_card", "arguments": map[string]any{"title": "倍数阶梯", "html": "<div class=\"sc-doc\"><h1>倍数阶梯</h1></div>", "state": map[string]any{"n": 1}}}})
+	write(map[string]any{"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": map[string]any{"name": "get_card_recipe", "arguments": map[string]any{"recipeId": "hana-folio-slides"}}})
+	write(map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": map[string]any{"name": "show_card", "arguments": map[string]any{
+		"title":    "方案对比",
+		"recipeId": "hana-folio-comparison",
+		"state": map[string]any{
+			"uiLanguage": "zh",
+			"title":      "方案对比",
+			"comparison": map[string]any{
+				"columns": []string{"A", "B"},
+				"rows":    []map[string]any{{"label": "速度", "cells": []string{"快", "中"}}},
+			},
+		},
+	}}})
 
 	var out bytes.Buffer
 	mcpSrv := New(strings.NewReader(input.String()), &out, client.New(dir, ""))
@@ -58,16 +71,25 @@ func TestMCPServerRoundTripAndRecipeSync(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != 5 {
-		t.Fatalf("expected 5 responses, got %d:\n%s", len(lines), out.String())
+	if len(lines) != 7 {
+		t.Fatalf("expected 7 responses, got %d:\n%s", len(lines), out.String())
 	}
 	if !strings.Contains(lines[2], CardMIMEType) || !strings.Contains(lines[2], `"prefersBorder":false`) {
 		t.Fatalf("resources/read missing MCP Apps MIME or prefersBorder:false")
 	}
-	if !strings.Contains(lines[3], "decision-matrix") {
-		t.Fatalf("list_recipes did not reflect newly installed Store recipe")
+	if !strings.Contains(lines[3], "decision-matrix") || !strings.Contains(lines[3], "hana-folio-comparison") {
+		t.Fatalf("list_recipes did not include installed recipes")
+	}
+	if strings.Contains(lines[3], "templateHtml") || len(lines[3]) > 8192 {
+		t.Fatalf("list_recipes should stay compact without templateHtml, got len=%d", len(lines[3]))
 	}
 	if !strings.Contains(lines[4], "card-") || !strings.Contains(lines[4], "openai/outputTemplate") {
 		t.Fatalf("show_card response missing cardId or outputTemplate: %s", lines[4])
+	}
+	if strings.Contains(lines[5], "<!DOCTYPE html>") || !strings.Contains(lines[5], "do NOT pass") {
+		t.Fatalf("get_card_recipe for state-driven template should omit raw template HTML")
+	}
+	if !strings.Contains(lines[6], "card-") || !strings.Contains(lines[6], "pc-root") {
+		t.Fatalf("state-driven show_card did not mint official hana-folio-comparison template")
 	}
 }

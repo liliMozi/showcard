@@ -47,6 +47,7 @@ type Recipe struct {
 	Builtin      bool           `json:"builtin"`
 	DefaultOn    bool           `json:"defaultOn,omitempty"`
 	Installed    bool           `json:"installed"`
+	CastMode     string         `json:"castMode,omitempty"` // "state" (official template-backed) | "html" (custom HTML starter)
 	Tags         []string       `json:"tags,omitempty"`
 	Instructions string         `json:"instructions"`
 	TemplateHTML string         `json:"templateHtml"`
@@ -90,8 +91,8 @@ func Open(path string) (*Store, error) {
 	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
 		var loaded persistedState
 		if err := json.Unmarshal(data, &loaded); err == nil {
-			if loaded.Installed != nil {
-				st.state.Installed = loaded.Installed
+			for id, v := range loaded.Installed {
+				st.state.Installed[id] = v
 			}
 			if loaded.Custom != nil {
 				st.state.Custom = loaded.Custom

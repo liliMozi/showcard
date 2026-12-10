@@ -219,6 +219,25 @@ func (s *Server) handleCards(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		if strings.TrimSpace(req.HTML) == "" && strings.TrimSpace(req.RecipeID) != "" {
+			if s.opts.Recipes == nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": recipe.ErrNotFound.Error(), "error": "recipe store unavailable"})
+				return
+			}
+			rec, ok := s.opts.Recipes.Get(strings.TrimSpace(req.RecipeID))
+			if !ok {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "code": recipe.ErrNotFound.Error(), "error": "unknown recipeId: " + req.RecipeID})
+				return
+			}
+			req.HTML = rec.TemplateHTML
+			if req.State == nil && len(rec.SampleState) > 0 {
+				copied := make(map[string]any, len(rec.SampleState))
+				for k, v := range rec.SampleState {
+					copied[k] = v
+				}
+				req.State = copied
+			}
+		}
 		c, err := s.opts.Cards.Mint(card.MintInput{
 			Title:            req.Title,
 			HTML:             req.HTML,

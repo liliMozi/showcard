@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -16,11 +17,16 @@ func TestRecipeStoreLifecycleAndRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if len(st.Catalog()) < 6 {
-		t.Fatalf("expected >=6 builtin recipes, got %d", len(st.Catalog()))
+	if len(st.Catalog()) != 12 {
+		t.Fatalf("expected 12 builtin recipes, got %d", len(st.Catalog()))
 	}
-	if len(st.Installed()) != 2 {
-		t.Fatalf("expected 2 default-installed recipes, got %d", len(st.Installed()))
+	for _, rec := range st.Catalog() {
+		if err := validateRecipe(rec); err != nil {
+			t.Fatalf("builtin recipe %s failed validation: %v", rec.ID, err)
+		}
+	}
+	if len(st.Installed()) != 9 {
+		t.Fatalf("expected 9 default-installed Hana recipes, got %d", len(st.Installed()))
 	}
 
 	// Install from store
@@ -28,8 +34,8 @@ func TestRecipeStoreLifecycleAndRegistry(t *testing.T) {
 	if err != nil || !r.Installed {
 		t.Fatalf("Install failed: r=%+v err=%v", r, err)
 	}
-	if len(st.Installed()) != 3 {
-		t.Fatalf("expected 3 installed, got %d", len(st.Installed()))
+	if len(st.Installed()) != 10 {
+		t.Fatalf("expected 10 installed, got %d", len(st.Installed()))
 	}
 
 	// Reject recipe with secret
@@ -67,7 +73,28 @@ func TestRecipeStoreLifecycleAndRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
-	if len(reloaded.Installed()) != 2 {
-		t.Fatalf("expected 2 installed after reload, got %d", len(reloaded.Installed()))
+	if len(reloaded.Installed()) != 9 {
+		t.Fatalf("expected 9 installed after reload, got %d", len(reloaded.Installed()))
 	}
+
+	// Merging an older recipes.json must keep new DefaultOn recipes enabled while respecting explicit false
+	legacyPath := filepath.Join(t.TempDir(), "legacy-recipes.json")
+	legacyData := `{"installed":{"hana-magic-piano":false}}`
+	if err := writeTestFile(legacyPath, legacyData); err != nil {
+		t.Fatalf("write legacy: %v", err)
+	}
+	merged, err := Open(legacyPath)
+	if err != nil {
+		t.Fatalf("open legacy: %v", err)
+	}
+	if piano, ok := merged.Get("hana-magic-piano"); !ok || piano.Installed {
+		t.Fatalf("expected hana-magic-piano to stay explicitly uninstalled")
+	}
+	if comp, ok := merged.Get("hana-folio-comparison"); !ok || !comp.Installed {
+		t.Fatalf("expected new DefaultOn hana-folio-comparison to be enabled after legacy merge")
+	}
+}
+
+func writeTestFile(path, content string) error {
+	return os.WriteFile(path, []byte(content), 0o600)
 }

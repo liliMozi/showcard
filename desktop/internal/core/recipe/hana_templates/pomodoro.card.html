@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pomodoro timer</title>
+</head>
+<body>
+<script type="application/json" data-card-manifest>{"spec":"1.0","display":{"preferredWidthPx":360,"styleProfile":"legacy"},"toolBindings":{"focus-done":{"tool":"notification.show","input":{"title":"番茄钟","body":"专注结束，休息一下"}},"break-done":{"tool":"notification.show","input":{"title":"番茄钟","body":"休息结束，开始专注"}}}}</script>
+<h2 id="pomodoro-card-label" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap">Pomodoro card</h2>
+<style>
+.pomodoro-face{position:relative;display:flex;min-height:415px;box-sizing:border-box;padding:50px 0;text-align:center}
+.pomodoro-main{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;align-items:center;justify-content:center}
+.pomodoro-bell{position:absolute;top:12px;right:20px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:none;border-radius:calc(12px * var(--corner-radius-scale,1));corner-shape:squircle;background:var(--overlay-subtle,rgba(0,0,0,0.03));color:var(--text-muted);padding:0;cursor:pointer}
+.pomodoro-bell:hover{color:var(--text-light)}
+.pomodoro-bell-icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.pomodoro-bell-slash{display:none}
+.pomodoro-bell[data-muted="true"] .pomodoro-bell-slash{display:inline}
+.pomodoro-dial{position:relative;width:244px;max-width:100%;margin:0 auto}
+.pomodoro-ring{display:block;width:100%}
+.pomodoro-track{fill:none;stroke:var(--border);stroke-width:4.8}
+.pomodoro-ticks{fill:none;stroke:var(--text-muted);stroke-width:0.7;stroke-linecap:round;opacity:0.55}
+.pomodoro-progress{fill:none;stroke:var(--accent);stroke-width:4.8;stroke-linecap:round}
+.pomodoro-progress[data-phase="break"]{stroke:var(--text-muted)}
+.pomodoro-readout{position:absolute;top:0;right:0;bottom:0;left:0;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pomodoro-clock{font-family:var(--font-serif);font-size:36px;font-weight:400;line-height:1.1;font-variant-numeric:lining-nums tabular-nums;color:var(--text);margin:0;letter-spacing:-0.03em}
+.pomodoro-phase{font-family:var(--font-ui);font-size:11px;letter-spacing:0.14em;color:var(--text-muted);margin:7px 0 0}
+.pomodoro-tally{font-size:0.75rem;color:var(--text-muted);margin:0.75rem 0 0}
+.pomodoro-tally:empty{display:none}
+.pomodoro-controls{display:flex;flex-direction:row;align-items:center;justify-content:center;gap:10px;margin-top:17px}
+.pomodoro-primary{min-height:36px;border:none;border-radius:calc(12px * var(--corner-radius-scale,1));corner-shape:squircle;background:var(--accent);color:var(--bg-card);padding:0 24px;font-family:var(--font-ui);font-size:14px;font-weight:400;line-height:1.4;letter-spacing:0;cursor:pointer}
+.pomodoro-primary:hover{background:var(--accent-hover)}
+.pomodoro-reset{min-height:36px;border:none;border-radius:calc(12px * var(--corner-radius-scale,1));corner-shape:squircle;background:var(--overlay-subtle,rgba(0,0,0,0.03));color:var(--text);padding:0 24px;font-family:var(--font-ui);font-size:14px;font-weight:400;line-height:1.4;cursor:pointer}
+.pomodoro-reset:hover{background:var(--overlay-medium,rgba(0,0,0,0.08))}
+input:focus,textarea:focus,button:focus{outline:none}
+html[data-card-sizing="viewport"],html[data-card-sizing="viewport"] body{height:100%}
+html[data-card-sizing="viewport"] body{display:flex;flex-direction:column}
+html[data-card-sizing="viewport"] .card-column{flex:1;display:flex;flex-direction:column;min-height:0}
+.card-column{max-width:512px;margin:0 auto;padding:12px 16px}
+html[data-card-sizing="viewport"] .card-column{width:100%;margin:0 auto}
+html[data-card-sizing="viewport"] .pomodoro-face{flex:1;min-height:415px}
+</style>
+<div class="card-column">
+<div class="pomodoro-face">
+<button id="pomodoro-bell" class="pomodoro-bell" type="button" data-muted="false" aria-label="铃声开">
+<svg class="pomodoro-bell-icon" viewBox="0 0 24 24" aria-hidden="true">
+<path class="pomodoro-bell-body" d="M4.5 18.5 6.5 16v-5.5a5.5 5.5 0 0 1 11 0V16l2 2.5ZM10 21a2 2 0 0 0 4 0"></path>
+<path class="pomodoro-bell-slash" d="M4 4 20 20"></path>
+</svg>
+</button>
+<div class="pomodoro-main">
+<div class="pomodoro-dial">
+<svg class="pomodoro-ring" viewBox="0 0 100 100" aria-hidden="true">
+<g transform="rotate(-90 50 50)">
+<circle class="pomodoro-track" cx="50" cy="50" r="45"></circle>
+<g class="pomodoro-ticks"><line x1="50" y1="19" x2="50" y2="17"></line><line x1="53.34491082456491" y1="18.175299348215255" x2="53.44943928783256" y2="17.180777452846982"></line><line x1="56.6531741061683" y1="18.699276776518218" x2="56.86108579698606" y2="17.721129175784412"></line><line x1="59.88854381999832" y1="19.566191478555087" x2="60.19756081437326" y2="18.615134962259933"></line><line x1="63.015572578425605" y1="20.766545355436772" x2="63.42230922150141" y2="19.85299989779417"></line><line x1="65.5" y1="23.1532124826824" x2="66.5" y2="21.421161675113524"></line><line x1="68.80912807335915" y1="24.11145618000168" x2="69.39691332565161" y2="23.302439185626735"></line><line x1="71.41217940348346" y1="26.219365584723384" x2="72.08131000984233" y2="25.47622075924599"></line><line x1="73.78063441527661" y1="28.587820596516536" x2="74.52377924075401" y2="27.918689990157677"></line><line x1="75.88854381999832" y1="31.19087192664086" x2="76.69756081437326" y2="30.603086674348386"></line><line x1="76.8467875173176" y1="34.5" x2="78.57883832488648" y2="33.5"></line><line x1="79.23345464456322" y1="36.98442742157439" x2="80.14700010220582" y2="36.577690778498585"></line><line x1="80.43380852144492" y1="40.11145618000168" x2="81.38486503774007" y2="39.80243918562674"></line><line x1="81.30072322348178" y1="43.346825893831706" x2="82.27887082421559" y2="43.13891420301395"></line><line x1="81.82470065178475" y1="46.65508917543509" x2="82.81922254715302" y2="46.55056071216744"></line><line x1="81" y1="49.99999999999999" x2="83" y2="49.99999999999999"></line><line x1="81.82470065178475" y1="53.344910824564906" x2="82.81922254715303" y2="53.44943928783256"></line><line x1="81.30072322348178" y1="56.6531741061683" x2="82.27887082421559" y2="56.86108579698606"></line><line x1="80.43380852144492" y1="59.88854381999832" x2="81.38486503774007" y2="60.19756081437326"></line><line x1="79.23345464456324" y1="63.015572578425605" x2="80.14700010220584" y2="63.4223092215014"></line><line x1="76.84678751731761" y1="65.5" x2="78.57883832488648" y2="66.5"></line><line x1="75.88854381999832" y1="68.80912807335913" x2="76.69756081437326" y2="69.39691332565161"></line><line x1="73.78063441527662" y1="71.41217940348345" x2="74.52377924075401" y2="72.08131000984231"></line><line x1="71.41217940348346" y1="73.78063441527661" x2="72.08131000984233" y2="74.52377924075401"></line><line x1="68.80912807335915" y1="75.88854381999832" x2="69.39691332565161" y2="76.69756081437326"></line><line x1="65.5" y1="76.84678751731761" x2="66.5" y2="78.57883832488648"></line><line x1="63.015572578425605" y1="79.23345464456324" x2="63.4223092215014" y2="80.14700010220584"></line><line x1="59.88854381999832" y1="80.43380852144492" x2="60.19756081437327" y2="81.38486503774007"></line><line x1="56.6531741061683" y1="81.30072322348178" x2="56.86108579698606" y2="82.27887082421559"></line><line x1="53.344910824564906" y1="81.82470065178475" x2="53.44943928783256" y2="82.81922254715303"></line><line x1="50.000000000000014" y1="81" x2="50.00000000000002" y2="83"></line><line x1="46.6550891754351" y1="81.82470065178475" x2="46.55056071216745" y2="82.81922254715303"></line><line x1="43.346825893831706" y1="81.30072322348178" x2="43.138914203013954" y2="82.27887082421559"></line><line x1="40.11145618000169" y1="80.43380852144492" x2="39.80243918562674" y2="81.38486503774007"></line><line x1="36.984427421574395" y1="79.23345464456322" x2="36.57769077849859" y2="80.14700010220582"></line><line x1="34.50000000000001" y1="76.84678751731761" x2="33.500000000000014" y2="78.57883832488648"></line><line x1="31.190871926640863" y1="75.88854381999832" x2="30.60308667434839" y2="76.69756081437326"></line><line x1="28.587820596516536" y1="73.78063441527661" x2="27.918689990157677" y2="74.52377924075401"></line><line x1="26.21936558472339" y1="71.41217940348346" x2="25.476220759245997" y2="72.08131000984233"></line><line x1="24.111456180001685" y1="68.80912807335915" x2="23.30243918562674" y2="69.39691332565161"></line><line x1="23.153212482682406" y1="65.50000000000001" x2="21.42116167511353" y2="66.50000000000001"></line><line x1="20.766545355436783" y1="63.01557257842563" x2="19.85299989779418" y2="63.42230922150143"></line><line x1="19.566191478555087" y1="59.88854381999832" x2="18.615134962259933" y2="60.19756081437327"></line><line x1="18.69927677651822" y1="56.653174106168315" x2="17.72112917578442" y2="56.861085796986075"></line><line x1="18.175299348215255" y1="53.344910824564934" x2="17.180777452846982" y2="53.44943928783259"></line><line x1="19" y1="50.00000000000001" x2="17" y2="50.00000000000001"></line><line x1="18.17529934821525" y1="46.6550891754351" x2="17.180777452846975" y2="46.55056071216745"></line><line x1="18.69927677651822" y1="43.3468258938317" x2="17.72112917578442" y2="43.13891420301394"></line><line x1="19.566191478555083" y1="40.11145618000169" x2="18.61513496225993" y2="39.80243918562674"></line><line x1="20.766545355436765" y1="36.98442742157441" x2="19.852999897794163" y2="36.57769077849861"></line><line x1="23.153212482682402" y1="34.5" x2="21.421161675113527" y2="33.5"></line><line x1="24.111456180001678" y1="31.190871926640867" x2="23.30243918562673" y2="30.603086674348393"></line><line x1="26.21936558472339" y1="28.58782059651653" x2="25.476220759245997" y2="27.91868999015767"></line><line x1="28.58782059651654" y1="26.219365584723384" x2="27.91868999015768" y2="25.47622075924599"></line><line x1="31.190871926640853" y1="24.111456180001685" x2="30.60308667434838" y2="23.30243918562674"></line><line x1="34.500000000000014" y1="23.153212482682395" x2="33.500000000000014" y2="21.42116167511352"></line><line x1="36.984427421574395" y1="20.76654535543677" x2="36.57769077849859" y2="19.852999897794167"></line><line x1="40.111456180001674" y1="19.566191478555087" x2="39.802439185626724" y2="18.615134962259933"></line><line x1="43.34682589383171" y1="18.699276776518218" x2="43.138914203013954" y2="17.721129175784412"></line><line x1="46.655089175435094" y1="18.175299348215255" x2="46.55056071216744" y2="17.180777452846982"></line></g>
+<circle id="pomodoro-progress" class="pomodoro-progress" cx="50" cy="50" r="45"></circle>
+</g>
+</svg>
+<div class="pomodoro-readout">
+<p id="pomodoro-clock" class="pomodoro-clock" role="timer" aria-live="off">25:00</p>
+<p id="pomodoro-phase" class="pomodoro-phase">专注</p>
+</div>
+</div>
+<p id="pomodoro-tally" class="pomodoro-tally"></p>
+<div class="pomodoro-controls">
+<button id="pomodoro-toggle" class="pomodoro-primary" type="button">开始</button>
+<button id="pomodoro-reset" class="pomodoro-reset" type="button">重置</button>
+</div>
+</div>
+</div>
+</div>
+<script>
+(function () {
+  var ui = (function () {
+  var TEXT = {"zh":{"invalid":"此卡片的界面语言不受支持。请使用 zh、zh-TW、en、ja 或 ko。","note.card":"笔记卡片","note.title":"笔记标题","note.body":"笔记内容","note.titlePlaceholder":"标题","note.bodyPlaceholder":"输入内容…","note.stamp":"盖时间戳","note.failed":"盖章没有成功","note.pin":"钉住卡片后可盖时间戳","note.stamped":"记于 {time}","todo.card":"待办卡片","todo.title":"清单标题","todo.field":"新事项","todo.placeholder":"添加事项","todo.add":"添加","todo.empty":"清单还没有事项。","todo.pin":"钉住此卡片后可编辑","todo.remove":"移除 {text}","pomodoro.card":"番茄钟卡片","pomodoro.focus":"专注","pomodoro.break":"休息","pomodoro.start":"开始","pomodoro.pause":"暂停","pomodoro.reset":"重置","pomodoro.tally":"今天完成 {count} 个番茄","pomodoro.bellOn":"铃声开","pomodoro.bellOff":"铃声关","pomodoro.notificationTitle":"番茄钟","pomodoro.focusDone":"专注结束，休息一下","pomodoro.breakDone":"休息结束，开始专注","weather.card":"天气卡片","weather.clear":"晴","weather.cloudy":"多云","weather.overcast":"阴","weather.fog":"雾","weather.rain":"雨","weather.snow":"雪","weather.thunder":"雷","weather.wind":"风 ","weather.humidity":"湿度 ","weather.working":"正在取天气…","weather.failed":"取不到天气，稍后再试","weather.notFound":"没有找到这个地方","weather.unplaced":"告诉 Hana 这张卡要看哪里的天气","weather.host":"连接后可刷新天气","weather.refresh":"刷新","weather.updated":"更新于 ","piano.card":"钢琴卡片","piano.keyboard":"两组八度键盘，C4 至 C6","data.heading":"数据面板","data.waiting":"正在等待宿主数据。","data.host":"此卡片需要宿主来显示实时数据。"},"zh-TW":{"invalid":"此卡片的介面語言不受支援。請使用 zh、zh-TW、en、ja 或 ko。","note.card":"筆記卡片","note.title":"筆記標題","note.body":"筆記內容","note.titlePlaceholder":"標題","note.bodyPlaceholder":"輸入內容…","note.stamp":"蓋時間戳","note.failed":"蓋章沒有成功","note.pin":"釘選卡片後可蓋時間戳","note.stamped":"記於 {time}","todo.card":"待辦卡片","todo.title":"清單標題","todo.field":"新增事項","todo.placeholder":"新增事項","todo.add":"新增","todo.empty":"清單還沒有事項。","todo.pin":"釘選此卡片後可編輯","todo.remove":"移除 {text}","pomodoro.card":"番茄鐘卡片","pomodoro.focus":"專注","pomodoro.break":"休息","pomodoro.start":"開始","pomodoro.pause":"暫停","pomodoro.reset":"重設","pomodoro.tally":"今天完成 {count} 個番茄","pomodoro.bellOn":"鈴聲開","pomodoro.bellOff":"鈴聲關","pomodoro.notificationTitle":"番茄鐘","pomodoro.focusDone":"專注結束，休息一下","pomodoro.breakDone":"休息結束，開始專注","weather.card":"天氣卡片","weather.clear":"晴","weather.cloudy":"多雲","weather.overcast":"陰","weather.fog":"霧","weather.rain":"雨","weather.snow":"雪","weather.thunder":"雷雨","weather.wind":"風 ","weather.humidity":"濕度 ","weather.working":"正在更新天氣…","weather.failed":"暫時無法更新天氣。","weather.notFound":"找不到這個地點。","weather.unplaced":"先告訴我想看的地點。","weather.host":"連線後可重新整理天氣。","weather.refresh":"重新整理天氣","weather.updated":"更新於 ","piano.card":"鋼琴卡片","piano.keyboard":"兩組八度鍵盤，C4 至 C6","data.heading":"資料面板","data.waiting":"正在等待宿主資料。","data.host":"此卡片需要宿主來顯示即時資料。"},"en":{"invalid":"This card has an unsupported UI language. Use zh, zh-TW, en, ja, or ko.","note.card":"Note card","note.title":"Note title","note.body":"Note body","note.titlePlaceholder":"Title","note.bodyPlaceholder":"Write something…","note.stamp":"Add timestamp","note.failed":"Could not add the timestamp","note.pin":"Pin this card to add a timestamp","note.stamped":"Recorded {time}","todo.card":"To-do card","todo.title":"List title","todo.field":"New item","todo.placeholder":"Add an item","todo.add":"Add","todo.empty":"Nothing on the list yet.","todo.pin":"Pin this card to edit","todo.remove":"Remove {text}","pomodoro.card":"Pomodoro card","pomodoro.focus":"Focus","pomodoro.break":"Break","pomodoro.start":"Start","pomodoro.pause":"Pause","pomodoro.reset":"Reset","pomodoro.tally":"{count} pomodoros completed today","pomodoro.bellOn":"Bell on","pomodoro.bellOff":"Bell off","pomodoro.notificationTitle":"Pomodoro","pomodoro.focusDone":"Focus finished. Take a break.","pomodoro.breakDone":"Break finished. Start focusing.","weather.card":"Weather card","weather.clear":"Clear","weather.cloudy":"Cloudy","weather.overcast":"Overcast","weather.fog":"Fog","weather.rain":"Rain","weather.snow":"Snow","weather.thunder":"Thunderstorm","weather.wind":"Wind ","weather.humidity":"Humidity ","weather.working":"Updating weather…","weather.failed":"Weather could not be updated.","weather.notFound":"That place could not be found.","weather.unplaced":"Tell me which place to show first.","weather.host":"Connect to the host to refresh weather.","weather.refresh":"Refresh weather","weather.updated":"Updated ","piano.card":"Piano card","piano.keyboard":"Two-octave keyboard, C4 to C6","data.heading":"Data board","data.waiting":"Waiting for host data.","data.host":"This card needs a host to show live data."},"ja":{"invalid":"このカードの UI 言語は対応していません。zh、zh-TW、en、ja、ko を使用してください。","note.card":"ノートカード","note.title":"ノートのタイトル","note.body":"ノートの内容","note.titlePlaceholder":"タイトル","note.bodyPlaceholder":"入力…","note.stamp":"日時を追加","note.failed":"日時を追加できませんでした","note.pin":"日時を追加するにはカードをピン留めしてください","note.stamped":"記録 {time}","todo.card":"To-do カード","todo.title":"リストのタイトル","todo.field":"新しい項目","todo.placeholder":"項目を追加","todo.add":"追加","todo.empty":"リストに項目はありません。","todo.pin":"編集するにはこのカードをピン留めしてください","todo.remove":"{text} を削除","pomodoro.card":"ポモドーロカード","pomodoro.focus":"集中","pomodoro.break":"休憩","pomodoro.start":"開始","pomodoro.pause":"一時停止","pomodoro.reset":"リセット","pomodoro.tally":"今日の完了ポモドーロ: {count}","pomodoro.bellOn":"ベル オン","pomodoro.bellOff":"ベル オフ","pomodoro.notificationTitle":"ポモドーロ","pomodoro.focusDone":"集中が終わりました。休憩しましょう。","pomodoro.breakDone":"休憩が終わりました。集中を始めましょう。","weather.card":"天気カード","weather.clear":"晴れ","weather.cloudy":"くもり","weather.overcast":"曇天","weather.fog":"霧","weather.rain":"雨","weather.snow":"雪","weather.thunder":"雷雨","weather.wind":"風 ","weather.humidity":"湿度 ","weather.working":"天気を更新中…","weather.failed":"天気を更新できませんでした。","weather.notFound":"その場所は見つかりませんでした。","weather.unplaced":"表示する場所を指定してください。","weather.host":"ホストに接続すると天気を更新できます。","weather.refresh":"天気を更新","weather.updated":"更新 ","piano.card":"ピアノカード","piano.keyboard":"2 オクターブの鍵盤、C4 から C6","data.heading":"データボード","data.waiting":"ホストのデータを待っています。","data.host":"このカードにはライブデータを表示するホストが必要です。"},"ko":{"invalid":"이 카드의 UI 언어는 지원되지 않습니다. zh, zh-TW, en, ja, ko를 사용하세요.","note.card":"메모 카드","note.title":"메모 제목","note.body":"메모 내용","note.titlePlaceholder":"제목","note.bodyPlaceholder":"내용 입력…","note.stamp":"시간 추가","note.failed":"시간을 추가하지 못했습니다","note.pin":"시간을 추가하려면 카드를 고정하세요","note.stamped":"기록됨 {time}","todo.card":"할 일 카드","todo.title":"목록 제목","todo.field":"새 항목","todo.placeholder":"항목 추가","todo.add":"추가","todo.empty":"목록에 항목이 없습니다.","todo.pin":"편집하려면 이 카드를 고정하세요","todo.remove":"{text} 삭제","pomodoro.card":"포모도로 카드","pomodoro.focus":"집중","pomodoro.break":"휴식","pomodoro.start":"시작","pomodoro.pause":"일시 정지","pomodoro.reset":"재설정","pomodoro.tally":"오늘 완료한 포모도로 {count}개","pomodoro.bellOn":"벨 켜짐","pomodoro.bellOff":"벨 꺼짐","pomodoro.notificationTitle":"포모도로","pomodoro.focusDone":"집중 시간이 끝났습니다. 휴식하세요.","pomodoro.breakDone":"휴식 시간이 끝났습니다. 집중을 시작하세요.","weather.card":"날씨 카드","weather.clear":"맑음","weather.cloudy":"구름 많음","weather.overcast":"흐림","weather.fog":"안개","weather.rain":"비","weather.snow":"눈","weather.thunder":"뇌우","weather.wind":"바람 ","weather.humidity":"습도 ","weather.working":"날씨 업데이트 중…","weather.failed":"날씨를 업데이트할 수 없습니다.","weather.notFound":"그 장소를 찾을 수 없습니다.","weather.unplaced":"표시할 장소를 먼저 알려주세요.","weather.host":"호스트에 연결하면 날씨를 새로고침할 수 있습니다.","weather.refresh":"날씨 새로고침","weather.updated":"업데이트 ","piano.card":"피아노 카드","piano.keyboard":"C4부터 C6까지 두 옥타브 키보드","data.heading":"데이터 보드","data.waiting":"호스트 데이터를 기다리는 중입니다.","data.host":"이 카드에는 실시간 데이터를 표시할 호스트가 필요합니다."}};
+  var LEGACY = "zh";
+  var snapshot = null;
+  var node = document.querySelector('script[type="application/json"][data-card-state]');
+  if (node) { try { snapshot = JSON.parse(node.textContent || ''); } catch (_) {} }
+  var supplied = !!(snapshot && typeof snapshot === 'object' && Object.prototype.hasOwnProperty.call(snapshot, 'uiLanguage'));
+  var raw = supplied ? snapshot.uiLanguage : LEGACY;
+function canonicalize(value) {
+    if (typeof value !== 'string') return null;
+    var normalized = value.trim().replace(/_/g, '-').toLowerCase();
+    if (normalized === 'zh' || /^zh-(hans|cn|sg)(-|$)/.test(normalized)) return 'zh';
+    if (normalized === 'zh-tw' || /^zh-(hant|hk)(-|$)/.test(normalized)) return 'zh-TW';
+    if (normalized === 'en' || normalized.indexOf('en-') === 0) return 'en';
+    if (normalized === 'ja' || normalized.indexOf('ja-') === 0) return 'ja';
+    if (normalized === 'ko' || normalized.indexOf('ko-') === 0) return 'ko';
+    return null;
+}
+  var language = canonicalize(raw);
+  var invalid = supplied && !language;
+  var strings = TEXT[language || LEGACY];
+  if (supplied && language) document.documentElement.lang = language;
+function t(key, values) {
+    if (!Object.prototype.hasOwnProperty.call(strings, key)) throw new Error('Missing recipe UI text: ' + key);
+    var text = strings[key];
+    if (!values) return text;
+    return text.replace(/\{([^}]+)\}/g, function (_, name) {
+      return Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : '';
+    });
+}
+function showError() {
+    var root = document.body || document.documentElement;
+    if (!root || document.querySelector('[data-recipe-ui-language-error]')) return;
+    var message = document.createElement('p');
+    message.setAttribute('data-recipe-ui-language-error', '');
+    message.setAttribute('role', 'alert');
+    message.style.cssText = 'margin:16px;font-family:system-ui,sans-serif;color:var(--text,#2A2622);';
+    message.textContent = TEXT.en.invalid;
+    root.insertBefore(message, root.firstChild);
+}
+  return { language: language || LEGACY, explicit: supplied, invalid: invalid, t: t, showError: showError };
+})();
+  if (ui.invalid) { ui.showError(); return; }
+  var FOCUS_MS = 25 * 60 * 1000;
+  var BREAK_MS = 5 * 60 * 1000;
+  var FOCUS_LABEL = ui.t('pomodoro.focus');
+  var BREAK_LABEL = ui.t('pomodoro.break');
+  var START_LABEL = ui.t('pomodoro.start');
+  var PAUSE_LABEL = ui.t('pomodoro.pause');
+  var FOCUS_DONE = 'focus-done';
+  var BREAK_DONE = 'break-done';
+  var BELL_ON_LABEL = ui.t('pomodoro.bellOn');
+  var BELL_OFF_LABEL = ui.t('pomodoro.bellOff');
+  // Two notes a fourth apart, the second a moment behind the first. A bell on
+  // this card is a tap on the shoulder rather than an alarm: quiet enough to
+  // sit under a conversation in the next room, gone before it is in the way.
+  // There is no volume to set, because anything louder would be a different
+  // instrument.
+  var CHIME_NOTES = [784, 1046.5];
+  var CHIME_GAP_S = 0.14;
+  var CHIME_DECAY_S = 0.6;
+  var CHIME_PEAK = 0.05;
+  // An exponential fade cannot end on silence itself, so it ends just above it
+  // and the note is stopped there.
+  var CHIME_FLOOR = 0.0001;
+  var api = window.card;
+  var ring = document.getElementById('pomodoro-progress');
+  var phaseLabel = document.getElementById('pomodoro-phase');
+  var clockFace = document.getElementById('pomodoro-clock');
+  var tally = document.getElementById('pomodoro-tally');
+  var toggleButton = document.getElementById('pomodoro-toggle');
+  var resetButton = document.getElementById('pomodoro-reset');
+  var bellButton = document.getElementById('pomodoro-bell');
+  document.getElementById('pomodoro-card-label').textContent = ui.t('pomodoro.card');
+  resetButton.textContent = ui.t('pomodoro.reset');
+  // How long the arc is all the way round, measured from the radius written on
+  // the circle itself. The size of the ring is therefore set in exactly one
+  // place, and the dash that draws it cannot be left behind by a change to it.
+  var RING_LENGTH = 2 * Math.PI * Number(ring.getAttribute('r'));
+  var phase = 'focus';
+  var running = false;
+  // The deadline is the truth while the clock runs; the milliseconds left are
+  // the truth while it is paused. Whichever is not in charge is not read.
+  var endsAt = null;
+  var pausedMs = FOCUS_MS;
+  var count = 0;
+  var countDay = null;
+  var writable = false;
+  var notifiable = false;
+  var touched = false;
+  var audio = null;
+  // A card that has never been told otherwise rings, which is also what a
+  // stored clock from before this switch existed reads as.
+  var muted = false;
+  var animationFrame = null;
+  function phaseLength(name) {
+    return name === 'break' ? BREAK_MS : FOCUS_MS;
+  }
+  // Which calendar day a moment falls on, by the reader's own clock. The tally
+  // is "today's", so it is stored beside the day it was counted on.
+  function dayKey(at) {
+    var when = new Date(at);
+    var month = when.getMonth() + 1;
+    var day = when.getDate();
+    return when.getFullYear() + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day);
+  }
+  // The tally that survives being read back: a stored count is today's only if
+  // it was counted today, and anything that is not a whole number of finished
+  // stretches is no count at all.
+  function countOnDay(stored, key) {
+    if (!stored || typeof stored !== 'object' || stored.countDay !== key) return 0;
+    if (typeof stored.count !== 'number' || !isFinite(stored.count) || stored.count < 1) return 0;
+    return Math.floor(stored.count);
+  }
+  // Milliseconds to the face of the clock, rounded up: a phase shows its whole
+  // length the moment it starts, and reads 0:00 only once it is over.
+  function clockText(ms) {
+    var total = ms > 0 ? Math.ceil(ms / 1000) : 0;
+    var minutes = Math.floor(total / 60);
+    var seconds = total - minutes * 60;
+    return minutes + ':' + (seconds < 10 ? '0' + seconds : seconds);
+  }
+  function leftMs() {
+    if (!running) return pausedMs;
+    var left = endsAt - Date.now();
+    return left > 0 ? left : 0;
+  }
+  // The tally line is there only once there is something to say. A card that
+  // announces nothing finished yet is a card telling the reader off.
+  //
+  // The ring is the same reading drawn round: the arc still on it is the share
+  // of the phase still to come. The circle's own start is at twelve o'clock,
+  // and what the negative offset does is push the visible dash to the far end
+  // of the lap — so the part that has been spent opens up from twelve and grows
+  // clockwise, and the edge between spent and left travels the way a hand does.
+  // It is written as attributes rather than as inline style so that no rule in
+  // a stylesheet can outrank the drawing, and it is written here, in the
+  // function the tick calls, so the ring moves with the digits rather than only
+  // when something is pressed.
+  function drawArc(left) {
+    var total = phaseLength(phase);
+    var fraction = total > 0 ? left / total : 0;
+    if (fraction > 1) fraction = 1;
+    ring.setAttribute('stroke-dasharray', RING_LENGTH);
+    ring.setAttribute('stroke-dashoffset', fraction * RING_LENGTH - RING_LENGTH);
+  }
+  function render() {
+    var left = leftMs();
+    drawArc(left);
+    ring.setAttribute('data-phase', phase);
+    phaseLabel.textContent = phase === 'break' ? BREAK_LABEL : FOCUS_LABEL;
+    clockFace.textContent = clockText(left);
+    toggleButton.textContent = running ? PAUSE_LABEL : START_LABEL;
+    tally.textContent = count > 0 ? ui.t('pomodoro.tally', { count: count }) : '';
+    bellButton.setAttribute('data-muted', muted ? 'true' : 'false');
+    bellButton.setAttribute('aria-label', muted ? BELL_OFF_LABEL : BELL_ON_LABEL);
+  }
+  function snapshot() {
+    return {
+      phase: phase,
+      running: running,
+      endsAt: running ? endsAt : null,
+      remainingMs: running ? null : pausedMs,
+      count: count,
+      countDay: countDay,
+      muted: muted
+    };
+  }
+  // Saved only where the host says state can be written, on the same two rungs
+  // every other card here reads. Where it cannot be written the clock still
+  // runs for this sitting and nothing is promised beyond it.
+  function persist() {
+    if (!writable || !api || !api.state || typeof api.state.set !== 'function') return;
+    var pending = api.state.set('timer', snapshot());
+    if (pending && typeof pending.catch === 'function') pending.catch(function () {});
+  }
+  // A browser only lets a page start making sound from inside a real press, so
+  // the audio is built in the handler for the start key and kept for the rest
+  // of the sitting. Built any earlier it would be born suspended, and the first
+  // chime would be the one nobody hears.
+  function ensureAudio() {
+    var Ctor = window.AudioContext || window.webkitAudioContext;
+    if (typeof Ctor !== 'function') return;
+    if (!audio) audio = new Ctor();
+    if (audio.state !== 'suspended' || typeof audio.resume !== 'function') return;
+    var pending = audio.resume();
+    if (pending && typeof pending.catch === 'function') pending.catch(function () {});
+  }
+  // Named for the note it plays rather than for the sound the card makes, so it
+  // cannot collide with the dial element above: both were once called 'ring',
+  // and since the element is assigned after this declaration is hoisted, the
+  // name pointed at a circle by the time anything called it.
+  function playNote(frequency, at) {
+    var osc = audio.createOscillator();
+    var level = audio.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = frequency;
+    level.gain.setValueAtTime(CHIME_FLOOR, at);
+    level.gain.exponentialRampToValueAtTime(CHIME_PEAK, at + 0.02);
+    level.gain.exponentialRampToValueAtTime(CHIME_FLOOR, at + CHIME_DECAY_S);
+    osc.connect(level);
+    level.connect(audio.destination);
+    osc.start(at);
+    osc.stop(at + CHIME_DECAY_S + 0.05);
+  }
+  // A card that came back from a reload with its clock still running has had no
+  // press yet, so its first bell can be silent — the browser has not been given
+  // the gesture it wants. Building the audio here anyway means the next time
+  // the reader touches the card it is unlocked, and every bell after that
+  // sounds. The desktop notice is what carries that first phase change.
+  //
+  // A silenced card leaves before any of that. The reader turned the bell off,
+  // so the card wants nothing from the browser's audio at all — not a note, not
+  // a context standing by to play one. This is the only place the switch is
+  // read: the notice below is a separate channel with its own switch out in the
+  // system, and silencing the one here must not reach it.
+  function chime() {
+    if (muted) return;
+    ensureAudio();
+    if (!audio) return;
+    var at = audio.currentTime;
+    for (var i = 0; i < CHIME_NOTES.length; i += 1) playNote(CHIME_NOTES[i], at + i * CHIME_GAP_S);
+  }
+  // The host is asked to post a desktop notice and the answer is never read.
+  // Somewhere between a card with no source session to notify from, a platform
+  // with no notifications, and a reader who has turned them off, the call
+  // simply does not land — and none of those are anything the reader can act
+  // on from this card, so none of them are said out loud. The bell needs no
+  // host and rings either way, which is why it is rung first.
+  function notify(bindingId) {
+    if (!notifiable || !api || typeof api.invoke !== 'function') return;
+    var pending = api.invoke(bindingId);
+    if (pending && typeof pending.catch === 'function') pending.catch(function () {});
+  }
+  // Roll the tally onto today before adding to it, so a card left open across
+  // midnight starts the new day at zero instead of adding to yesterday's.
+  function rollDay() {
+    var key = dayKey(Date.now());
+    if (key === countDay) return;
+    count = 0;
+    countDay = key;
+  }
+  function advance() {
+    var ended = phase;
+    if (ended === 'focus') {
+      rollDay();
+      count += 1;
+    }
+    phase = ended === 'focus' ? 'break' : 'focus';
+    endsAt = Date.now() + phaseLength(phase);
+    chime();
+    notify(ended === 'focus' ? FOCUS_DONE : BREAK_DONE);
+    persist();
+  }
+  function tick() {
+    if (document.hidden) return;
+    if (running && Date.now() >= endsAt) advance();
+    render();
+  }
+  function stopAnimation() {
+    if (animationFrame === null) return;
+    window.cancelAnimationFrame(animationFrame);
+    animationFrame = null;
+  }
+  function animateArc() {
+    animationFrame = null;
+    if (!running || document.hidden) return;
+    if (Date.now() >= endsAt) {
+      tick();
+      return;
+    }
+    drawArc(leftMs());
+    animationFrame = window.requestAnimationFrame(animateArc);
+  }
+  function startAnimation() {
+    if (!running || document.hidden || animationFrame !== null) return;
+    animationFrame = window.requestAnimationFrame(animateArc);
+  }
+  function toggle() {
+    touched = true;
+    // The press is the gesture that unlocks sound, so it is spent on a card
+    // that intends to make some. A silenced one asks for nothing.
+    if (!muted) ensureAudio();
+    if (running) {
+      pausedMs = leftMs();
+      running = false;
+      endsAt = null;
+      stopAnimation();
+    } else {
+      running = true;
+      endsAt = Date.now() + (pausedMs > 0 ? pausedMs : phaseLength(phase));
+      startAnimation();
+    }
+    persist();
+    render();
+  }
+  // Turning the bell back on is itself a press, and a press is the one thing a
+  // browser accepts as permission to make sound — so the audio is unlocked on
+  // the way out of silence rather than left until the next phase runs out, by
+  // which time there is no gesture to spend. Like the other two keys this
+  // counts as the reader taking the card over, so a stored clock that has not
+  // arrived yet no longer gets to wind it back.
+  function toggleMute() {
+    touched = true;
+    muted = !muted;
+    if (!muted) ensureAudio();
+    persist();
+    render();
+  }
+  // Reset puts the clock back to the top of a focus stretch. It leaves the
+  // tally alone: that counts what the day has finished, and starting this
+  // stretch over does not unfinish them.
+  function reset() {
+    touched = true;
+    running = false;
+    endsAt = null;
+    phase = 'focus';
+    pausedMs = FOCUS_MS;
+    stopAnimation();
+    persist();
+    render();
+  }
+  // What a stored clock means when the card comes back to it.
+  //
+  // A deadline still ahead means the phase never stopped: the countdown picks
+  // up exactly where the wall clock says it should be, whether the card was
+  // reloaded, popped out into its own window, or left in a frame the browser
+  // had frozen.
+  //
+  // A deadline already behind means the phase ended while nobody was watching.
+  // Exactly one phase ends that way — the card counts it if it was a focus
+  // stretch, stands at the top of the next one, and waits to be started. It
+  // does not replay the hours in between: nobody was here for them, and a bell
+  // for a break that ended before lunch is noise rather than news.
+  //
+  // Nothing is written back from here. Reading the same stored clock twice
+  // gives the same answer twice, so a card that is only opened and looked at
+  // leaves nothing behind; the next real transition saves the state it lands in.
+  function restore(stored) {
+    var today = dayKey(Date.now());
+    count = countOnDay(stored, today);
+    countDay = today;
+    if (!stored || typeof stored !== 'object') return;
+    // Only an explicit true silences a card. Anything else — a clock stored
+    // before the switch existed, a hand-edited state, a missing key — is a card
+    // that rings, which is the state the markup already shows.
+    muted = stored.muted === true;
+    phase = stored.phase === 'break' ? 'break' : 'focus';
+    var deadline = typeof stored.endsAt === 'number' && isFinite(stored.endsAt) ? stored.endsAt : null;
+    if (stored.running === true && deadline !== null) {
+      if (deadline > Date.now()) {
+        running = true;
+        endsAt = deadline;
+        pausedMs = phaseLength(phase);
+        return;
+      }
+      if (phase === 'focus') count += 1;
+      phase = phase === 'focus' ? 'break' : 'focus';
+      pausedMs = phaseLength(phase);
+      return;
+    }
+    var left = typeof stored.remainingMs === 'number' && isFinite(stored.remainingMs) ? stored.remainingMs : 0;
+    pausedMs = left > 0 && left <= phaseLength(phase) ? left : phaseLength(phase);
+  }
+  toggleButton.addEventListener('click', toggle);
+  resetButton.addEventListener('click', reset);
+  bellButton.addEventListener('click', toggleMute);
+  // Back on screen, the clock is read off the wall clock at once instead of
+  // waiting out the rest of an interval the browser had stretched.
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      stopAnimation();
+      return;
+    }
+    tick();
+    startAnimation();
+  });
+  window.addEventListener('pagehide', stopAnimation);
+  window.setInterval(tick, 1000);
+  render();
+  if (api && typeof api.capabilities === 'function') {
+    api.capabilities().then(function (envelope) {
+      var result = envelope && envelope.ok === true ? envelope.result : null;
+      var capabilities = result && result.capabilities ? result.capabilities : null;
+      var stateWord = capabilities && typeof capabilities.state === 'string' ? capabilities.state : '';
+      var invokeWord = capabilities && typeof capabilities.invoke === 'string' ? capabilities.invoke : '';
+      writable = stateWord === 'available' || stateWord === 'local_fallback';
+      notifiable = invokeWord === 'available' || invokeWord === 'local_fallback';
+    }, function () {});
+  }
+  if (api && api.state && typeof api.state.get === 'function') {
+    api.state.get().then(function (envelope) {
+      // A reader who has already pressed something owns the clock. An answer
+      // that arrives after them must not wind it back.
+      if (touched) return;
+      var result = envelope && envelope.ok === true ? envelope.result : null;
+      restore(result && result.state ? result.state.timer : null);
+      render();
+      startAnimation();
+    }, function () {});
+  }
+})();
+</script>
+</body>
+</html>

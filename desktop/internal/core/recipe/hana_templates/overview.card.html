@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Presentation overview card</title>
+<script type="application/json" data-card-manifest>{"spec":"1.0","display":{"preferredWidthPx":720,"styleProfile":"custom"},"stateSchema":{"type":"object","required":["uiLanguage","title"],"properties":{"uiLanguage":{"type":"string","enum":["zh","zh-TW","en","ja","ko"]},"title":{"type":"string"}}}}</script>
+<script type="application/json" data-card-state>{"uiLanguage":"en","title":"Overview","lead":"A short introduction to what this card presents.","sections":[{"kind":"text","title":"Section heading","body":"A paragraph of supporting detail."},{"kind":"bullets","title":"Key points","items":["First point","Second point","Third point"]}],"conclusion":{"text":"The one line worth remembering."}}</script>
+<style>body {
+  --bg-card: var(--hana-bg-card, #FFFDFA);
+  --text: var(--hana-text, #2A2622);
+  --text-light: var(--hana-text-light, #4A433C);
+  --text-muted: var(--hana-text-muted, #6B6158);
+  --accent: var(--hana-accent, #537D96);
+  --accent-light: var(--hana-accent-light, #E4ECF5);
+  --border: var(--hana-border, #D8CFBE);
+  --sidebar-bg: var(--hana-sidebar-bg, #F5EFE4);
+  --corner-radius-scale: var(--hana-corner-radius-scale, 1);
+  --font-ui: var(--hana-font-ui, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
+  --font-serif: var(--hana-font-serif, "EB Garamond", "Songti SC", "Noto Serif SC", Georgia, serif);
+  margin: 0;
+  padding: 0;
+  background: var(--bg-card, #FFFDFA);
+  color: var(--text, #2A2622);
+  font-family: var(--font-ui, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif);
+  font-size: 14px;
+  line-height: 1.7;
+  -webkit-text-size-adjust: 100%;
+}
+.pc-root {
+  --pc-line: color-mix(in srgb, var(--border, #D8CFBE) 72%, var(--bg-card, #FFFDFA));
+  --pc-tint: color-mix(in srgb, var(--sidebar-bg, #F5EFE4) 55%, var(--bg-card, #FFFDFA));
+  --pc-mat: var(--bg-card, #FFFFFF);
+  --pc-mat-width: 5px;
+  --pc-mat-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  --pc-image-radius: calc(8px * var(--corner-radius-scale, 1));
+  --pc-image-radius-inner: max(2px, calc(var(--pc-image-radius) - 2px));
+  --pc-highlight: var(--accent-light, color-mix(in srgb, var(--accent, #537D96) 12%, var(--bg-card, #FFFDFA)));
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.pc-root, .pc-root *, .pc-root *::before, .pc-root *::after { box-sizing: border-box; corner-shape: squircle; }
+/* Browser baseline: the elements a card actually uses, restated locally.
+   :where() keeps each reset at the scope's own class weight (0,1,0) so the
+   concrete class rules below — which come later — still win. An element
+   selector here would outrank them and silently reset the title's size, the
+   serif face, and paragraph spacing. */
+.pc-root :where(h1, h2, h3) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: inherit;
+  color: inherit;
+}
+.pc-root :where(p) { margin: 0; }
+.pc-root :where(ul, ol) { margin: 0; padding: 0; list-style: none; }
+.pc-root :where(figure, figcaption) { margin: 0; }
+.pc-root :where(table) { margin: 0; border-collapse: separate; border-spacing: 0; width: 100%; font-size: inherit; }
+.pc-root :where(img) { display: block; max-width: 100%; }
+.pc-root :where(a) { color: var(--accent, #537D96); }
+
+/* The host reserves the top 36px for its title bar. A banner is pure
+   atmosphere, so it may rise into that band; it aligns with its own side
+   insets (calc(100% - 14px) => 7px per side) to form an even frame, while
+   text, data graphics and controls still start below the band. */
+.pc-hero { width: calc(100% - 14px); max-width: 720px; margin: 7px auto 0; }
+.pc-hero .pc-fig__frame { aspect-ratio: 21 / 9; }
+
+.pc-col { max-width: 720px; margin: 0 auto; padding: 48px 20px 34px; }
+.pc-col--after-hero { padding-top: 22px; }
+.pc-col > * { margin: 0 0 22px; }
+.pc-col > *:last-child { margin-bottom: 0; }
+
+.pc-head { margin: 0 0 22px; }
+.pc-head--corner { display: flex; gap: 16px; align-items: flex-start; }
+.pc-head__text { flex: 1; min-width: 0; }
+.pc-eyebrow { margin: 0 0 10px; font-size: 12px; letter-spacing: 0.14em; color: var(--accent, #537D96); }
+.pc-title { margin: 0 0 10px; font-family: var(--font-serif, "EB Garamond", "Songti SC", "Noto Serif SC", Georgia, serif); font-size: 30px; line-height: 1.34; font-weight: 600; }
+.pc-lead { margin: 0; font-size: 14.5px; line-height: 1.8; color: var(--text-light, #4A433C); }
+
+.pc-sec__title { margin: 0 0 12px; font-size: 17px; line-height: 1.45; font-weight: 600; }
+.pc-text { margin: 0 0 10px; font-size: 14.5px; line-height: 1.82; color: var(--text-light, #4A433C); }
+.pc-text:last-child { margin-bottom: 0; }
+
+.pc-list { display: flex; flex-direction: column; gap: 8px; }
+.pc-item { display: flex; gap: 12px; padding: 12px 14px; border-radius: calc(5px * var(--corner-radius-scale, 1)); background: var(--pc-tint); }
+.pc-item__idx { flex: none; padding-top: 2px; font-size: 12.5px; letter-spacing: 0.06em; color: var(--accent, #537D96); }
+.pc-item__text { margin: 0; font-size: 14px; line-height: 1.72; color: var(--text-light, #4A433C); }
+
+.pc-scroll { overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(128, 128, 128, 0.2) transparent; border-radius: calc(5px * var(--corner-radius-scale, 1)); }
+.pc-scroll:focus-visible { outline: 2px solid var(--accent, #537D96); outline-offset: 2px; }
+.pc-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; width: 100%; min-width: 320px; margin: 0; font-size: 14px; line-height: 1.72; }
+.pc-table th, .pc-table td { margin: 0; padding: 12px 14px; text-align: left; vertical-align: top; border: 0; border-right: 1px solid var(--pc-line); border-bottom: 1px solid var(--pc-line); color: var(--text, #2A2622); font-weight: 400; font-family: inherit; }
+.pc-table thead th { font-weight: 600; background: var(--pc-highlight); }
+.pc-table tr > :last-child { border-right: 0; }
+.pc-table tbody tr:last-child > * { border-bottom: 0; }
+.pc-table tbody tr:nth-child(even) > * { background: var(--pc-tint); }
+.pc-table tbody th { font-weight: 600; font-size: 13px; color: var(--text-light, #4A433C); }
+.pc-table--compare { min-width: 480px; }
+.pc-table__dim { width: 96px; }
+
+.pc-media { margin: 0 0 22px; }
+.pc-media__grid { display: grid; gap: 8px; }
+.pc-media--banner .pc-media__grid { display: block; }
+.pc-media--banner .pc-fig__frame { aspect-ratio: 21 / 9; }
+.pc-media--pair .pc-media__grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.pc-media--pair .pc-fig__frame { aspect-ratio: 4 / 3; }
+.pc-media--feature .pc-media__grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+.pc-media--feature .pc-fig__frame { aspect-ratio: 16 / 9; }
+.pc-media--feature .pc-fig--lead { grid-row: 1 / span 2; display: flex; flex-direction: column; }
+.pc-media--feature .pc-fig--lead .pc-fig__frame { flex: 1; min-height: 0; aspect-ratio: auto; }
+.pc-media--grid .pc-media__grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.pc-media--grid .pc-fig__frame { aspect-ratio: 1 / 1; }
+.pc-fig { margin: 0; min-width: 0; }
+/* Body pictures sit on a thin white mat with a faint shadow, like the images in chat. The mat wraps the frame; the contain letterbox stays plain card ground on the image itself, never a blurred copy. */
+.pc-fig__frame { position: relative; display: block; overflow: hidden; border: 0.5px solid var(--pc-line); border-radius: var(--pc-image-radius); background: var(--pc-mat); box-shadow: var(--pc-mat-shadow); }
+.pc-fig__frame img { position: absolute; inset: var(--pc-mat-width); width: calc(100% - 2 * var(--pc-mat-width)); height: calc(100% - 2 * var(--pc-mat-width)); display: block; object-fit: contain; object-position: center; border-radius: var(--pc-image-radius-inner); background: var(--pc-tint); }
+.pc-fig__frame img[data-fit="cover"] { object-fit: cover; }
+/* Banners are full-bleed atmosphere, not body pictures: no mat, no border, no shadow. */
+.pc-hero .pc-fig__frame, .pc-media--banner .pc-fig__frame { --pc-mat-width: 0px; --pc-image-radius-inner: 0px; border: 0; background: var(--pc-tint); box-shadow: none; }
+.pc-fig__cap { margin: 8px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--text-muted, #6B6158); }
+.pc-corner { margin: 0; flex: none; width: 96px; }
+.pc-corner__frame { position: relative; display: block; width: 96px; height: 96px; overflow: hidden; border: 0.5px solid var(--pc-line); border-radius: var(--pc-image-radius); background: var(--pc-mat); box-shadow: var(--pc-mat-shadow); }
+.pc-corner__frame img { position: absolute; inset: var(--pc-mat-width); width: calc(100% - 2 * var(--pc-mat-width)); height: calc(100% - 2 * var(--pc-mat-width)); display: block; object-fit: contain; object-position: center; border-radius: var(--pc-image-radius-inner); background: var(--pc-tint); }
+.pc-corner__frame img[data-fit="cover"] { object-fit: cover; }
+.pc-corner__cap { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-muted, #6B6158); }
+
+.pc-sec-corner { display: flex; gap: 16px; align-items: flex-start; }
+.pc-sec-corner__text { flex: 1; min-width: 0; }
+.pc-sec-corner .pc-sec__title { margin: 0; }
+
+/* No own margin: as a direct child of .pc-col the list takes the column's 22px bottom gap, so the conclusion below it is not glued to the last event. */
+.pc-tl { list-style: none; padding: 0; }
+.pc-tl__item { position: relative; padding-left: 26px; }
+.pc-tl__item + .pc-tl__item { margin-top: 22px; }
+.pc-tl__item::before { content: ""; position: absolute; left: 0; top: 5px; width: 10px; height: 10px; box-sizing: border-box; border: 1.5px solid var(--accent, #537D96); border-radius: 50%; corner-shape: round; background: var(--bg-card, #FFFDFA); }
+.pc-tl__item:not(:last-child)::after { content: ""; position: absolute; left: 4.5px; top: 18px; bottom: -24px; width: 1px; background: var(--pc-line); }
+.pc-tl__chip { display: inline-block; margin: 0 0 8px; padding: 2px 10px; border-radius: calc(5px * var(--corner-radius-scale, 1)); background: var(--pc-highlight); color: var(--accent, #537D96); font-size: 13px; font-weight: 600; letter-spacing: 0.04em; }
+.pc-tl__node { padding: 14px 16px; border-radius: calc(5px * var(--corner-radius-scale, 1)); background: var(--pc-tint); }
+.pc-tl__node > *:last-child { margin-bottom: 0; }
+.pc-tl__title { margin: 0 0 4px; font-size: 16px; line-height: 1.5; font-weight: 600; }
+.pc-tl__body { margin: 0; font-size: 14px; line-height: 1.78; color: var(--text-light, #4A433C); }
+.pc-tl__node .pc-media { margin: 12px 0 0; }
+
+.pc-key { padding: 15px 18px; border-radius: calc(5px * var(--corner-radius-scale, 1)); background: var(--pc-highlight); }
+.pc-key__label { display: block; margin: 0 0 4px; font-size: 12px; letter-spacing: 0.12em; color: var(--accent, #537D96); }
+.pc-key__text { margin: 0; font-size: 15px; line-height: 1.7; font-weight: 500; }
+
+.pc-src { font-size: 13px; line-height: 1.7; color: var(--text-muted, #6B6158); }
+.pc-src__label { display: block; margin: 0 0 4px; font-size: 12px; letter-spacing: 0.1em; color: var(--text-muted, #6B6158); }
+.pc-src__list { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; }
+.pc-src__item { margin: 0; }
+.pc-src a { color: var(--accent, #537D96); text-decoration: underline; text-underline-offset: 2px; }
+
+.pc-error { margin: 56px 20px; padding: 16px 18px; border-radius: calc(5px * var(--corner-radius-scale, 1)); background: var(--pc-tint); }
+.pc-error + .pc-error { margin-top: 12px; }
+.pc-error__title { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.pc-error__detail { margin: 0; font-size: 13px; line-height: 1.7; color: var(--text-light, #4A433C); word-break: break-word; }
+
+/* Narrow-only forms the runtime writes beside the wide ones: the corner picture
+   beside the lead, row cards for a table of four or more columns, and the
+   comparison grouped by dimension with its table behind a disclosure. A wide
+   card never shows them. */
+.pc-corner--inline, .pc-rows, .pc-cmp__groups, .pc-cmp__table { display: none; }
+
+@media (max-width: 560px) {
+  .pc-col { padding-left: 16px; padding-right: 16px; }
+  .pc-title { font-size: 27px; }
+  .pc-head--corner { display: block; }
+  /* The corner picture floats beside the lead instead of taking a row of its own. */
+  .pc-head--corner .pc-head__text { display: flow-root; }
+  .pc-head--corner .pc-corner--side { display: none; }
+  .pc-head--corner .pc-corner--inline { display: block; float: right; margin: 4px 0 8px 14px; }
+  .pc-media--pair .pc-media__grid, .pc-media--grid .pc-media__grid, .pc-media--feature .pc-media__grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .pc-media--feature .pc-fig__frame { aspect-ratio: 4 / 3; }
+  .pc-media--feature .pc-fig--lead { grid-row: auto; grid-column: 1 / -1; }
+  .pc-media--feature .pc-fig--lead .pc-fig__frame { aspect-ratio: 4 / 3; }
+  /* A 21:9 banner is a sliver at phone width; 16:10 keeps it a picture, cropped around its own position. */
+  .pc-hero .pc-fig__frame, .pc-media--banner .pc-fig__frame { aspect-ratio: 16 / 10; }
+
+  .pc-table:not(.pc-table--compare) { min-width: 0; }
+  .pc-sec--wide-table > .pc-scroll { display: none; }
+  .pc-rows { display: flex; flex-direction: column; gap: 8px; }
+  .pc-row { padding: 12px 14px; border-radius: calc(5px * var(--corner-radius-scale, 1)); background: var(--pc-tint); }
+  .pc-row__title { margin: 0 0 4px; font-size: 15px; line-height: 1.5; font-weight: 600; }
+  .pc-row__fields { margin: 0; }
+  .pc-row__field { font-size: 14px; line-height: 1.72; color: var(--text-light, #4A433C); }
+  .pc-row__key, .pc-row__value { display: inline; margin: 0; }
+  .pc-row__key { color: var(--text-muted, #6B6158); }
+  .pc-row__key::after { content: ": "; }
+  :lang(zh) .pc-row__key::after, :lang(ja) .pc-row__key::after { content: "："; }
+
+  .pc-cmp__wide { display: none; }
+  .pc-cmp__groups { display: flex; flex-direction: column; gap: 18px; }
+  .pc-cmp__dim { margin: 0 0 8px; font-size: 15px; line-height: 1.5; font-weight: 600; }
+  .pc-cmp__vals { display: flex; flex-direction: column; gap: 6px; }
+  .pc-cmp__val { padding: 10px 14px; border-radius: calc(5px * var(--corner-radius-scale, 1)); background: var(--pc-tint); font-size: 14px; line-height: 1.72; color: var(--text-light, #4A433C); }
+  .pc-cmp__opt { margin-right: 8px; font-size: 12px; letter-spacing: 0.04em; color: var(--accent, #537D96); }
+  .pc-cmp__table { display: block; margin: 16px 0 0; }
+  .pc-cmp__toggle { width: fit-content; cursor: pointer; font-size: 13px; line-height: 1.7; color: var(--accent, #537D96); }
+  .pc-cmp__toggle:focus-visible { outline: 2px solid var(--accent, #537D96); outline-offset: 2px; border-radius: calc(5px * var(--corner-radius-scale, 1)); }
+  .pc-cmp__table[open] > .pc-cmp__toggle { margin-bottom: 10px; }
+}
+
+@media (max-width: 400px) {
+  .pc-title { font-size: 25px; }
+  .pc-lead, .pc-text { font-size: 14px; }
+  .pc-col > *, .pc-head, .pc-media { margin-bottom: 18px; }
+  .pc-item { padding: 10px 12px; }
+  .pc-fig__cap, .pc-corner__cap { font-size: 12px; }
+  /* Timeline: a tighter node, and the stage label rides on the title's line. */
+  .pc-tl__node { padding: 12px; }
+  .pc-tl__chip { position: relative; z-index: 1; float: left; margin: 12px 8px 0 12px; line-height: 20px; }
+  .pc-tl__item::before { top: 19px; }
+  .pc-tl__item:not(:last-child)::after { top: 32px; bottom: -38px; }
+}
+</style>
+</head>
+<body>
+<div class="pc-root" id="pc-root"></div>
+<script>(function () {
+  "use strict";
+  var KIND = "overview";
+  var TEXT = {"zh":{"conclusion":"结论","sources":"来源","dimension":"比较维度","tableRegion":"表格，可左右滚动查看","viewTable":"查看表格","errorTitle":"这张卡片的数据不完整"},"zh-TW":{"conclusion":"結論","sources":"來源","dimension":"比較維度","tableRegion":"表格，可左右滑動查看","viewTable":"查看表格","errorTitle":"這張卡片的資料不完整"},"en":{"conclusion":"Conclusion","sources":"Sources","dimension":"Dimension","tableRegion":"Table, scrolls horizontally","viewTable":"View table","errorTitle":"This card's data is incomplete"},"ja":{"conclusion":"結論","sources":"出典","dimension":"比較項目","tableRegion":"表。横にスクロールできます","viewTable":"表で見る","errorTitle":"このカードのデータが不完全です"},"ko":{"conclusion":"결론","sources":"출처","dimension":"비교 항목","tableRegion":"표. 가로로 스크롤할 수 있습니다","viewTable":"표로 보기","errorTitle":"이 카드의 데이터가 불완전합니다"}};
+  var doc = document;
+var POSITION_KEYWORDS = ["left", "center", "right", "top", "bottom"];
+var PERCENT_PAIR = /^(?:100|[0-9]{1,2})(?:\.[0-9]+)?%\s+(?:100|[0-9]{1,2})(?:\.[0-9]+)?%$/;
+var CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+function fail(where, text) {
+  return { ok: false, message: "presentation state: " + (where ? where + " " : "") + text };
+}
+function isObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+function isText(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+function owns(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+function canonicalLanguage(value) {
+  if (typeof value !== "string") return null;
+  var normalized = value.trim().replace(/_/g, "-").toLowerCase();
+  if (normalized === "zh" || /^zh-(hans|cn|sg)(-|$)/.test(normalized)) return "zh";
+  if (normalized === "zh-tw" || /^zh-(hant|hk)(-|$)/.test(normalized)) return "zh-TW";
+  if (normalized === "en" || normalized.indexOf("en-") === 0) return "en";
+  if (normalized === "ja" || normalized.indexOf("ja-") === 0) return "ja";
+  if (normalized === "ko" || normalized.indexOf("ko-") === 0) return "ko";
+  return null;
+}
+function knownKeys(object, allowed, where) {
+  var keys = Object.keys(object);
+  for (var i = 0; i < keys.length; i += 1) {
+    if (allowed.indexOf(keys[i]) === -1) return fail(where, 'contains an unknown field "' + keys[i] + '"');
+  }
+  return null;
+}
+function optionalText(object, key, path) {
+  if (!owns(object, key) || object[key] === undefined) return null;
+  if (!isText(object[key])) return fail(path, "must be a non-empty string when present");
+  return null;
+}
+function imageSourceKind(value) {
+  if (typeof value !== "string") return null;
+  var src = value.trim();
+  if (!src || src !== value || CONTROL_CHARS.test(src)) return null;
+  if (src.length > 2048) return null;
+  // Any scheme — including http(s) — is not a package path. Pictures that
+  // live online are brought in as an asset first (see the message the caller
+  // emits), never pointed at from here: the card must not reach the network.
+  if (/^[A-Za-z][A-Za-z0-9+.\-]*:/.test(src)) return null;
+  if (src.indexOf("//") === 0) return null;
+  if (src.indexOf("\\") !== -1) return null;
+  if (src.indexOf("assets/") !== 0) return null;
+  var tail = src.slice(7);
+  if (!tail || /\s/.test(tail)) return null;
+  var segments = tail.split("/");
+  for (var i = 0; i < segments.length; i += 1) {
+    var segment = segments[i];
+    if (!segment || segment === "." || segment === "..") return null;
+    var decoded;
+    try { decoded = decodeURIComponent(segment); } catch (error) { return null; }
+    if (!decoded || decoded === "." || decoded === "..") return null;
+    if (decoded.indexOf("..") !== -1 || /[\/\\:]/.test(decoded) || CONTROL_CHARS.test(decoded)) return null;
+  }
+  return "local";
+}
+function positionValue(value) {
+  if (typeof value !== "string") return null;
+  var position = value.trim();
+  if (!position || position !== value) return null;
+  if (PERCENT_PAIR.test(position)) return position;
+  var parts = position.split(/\s+/);
+  if (parts.length < 1 || parts.length > 2) return null;
+  for (var i = 0; i < parts.length; i += 1) {
+    if (POSITION_KEYWORDS.indexOf(parts[i]) === -1) return null;
+  }
+  return position;
+}
+function validateImage(image, where, allowedKeys) {
+  if (!isObject(image)) return fail(where, "must be an object with src and alt");
+  var unknown = knownKeys(image, allowedKeys || ["src", "alt", "caption", "fit", "position"], where);
+  if (unknown) return unknown;
+  if (imageSourceKind(image.src) === null) {
+    return fail(where + ".src", "must be an assets/... path inside the card package; bring an online picture in as an asset first");
+  }
+  if (!isText(image.alt)) return fail(where + ".alt", "must be a non-empty string describing the image");
+  var caption = optionalText(image, "caption", where + ".caption");
+  if (caption) return caption;
+  if (owns(image, "fit") && image.fit !== undefined && image.fit !== "cover" && image.fit !== "contain") {
+    return fail(where + ".fit", 'must be "cover" or "contain"');
+  }
+  if (owns(image, "position") && image.position !== undefined && positionValue(image.position) === null) {
+    return fail(where + ".position", 'must be a percentage pair like "50% 30%" or one or two position words');
+  }
+  return null;
+}
+function validatePresentationState(kind, raw) {
+  var COMMON_KEYS = ["uiLanguage", "title", "subtitle", "lead", "media", "sections", "sources", "conclusion"];
+  var KEYS_BY_KIND = {
+    overview: COMMON_KEYS,
+    comparison: COMMON_KEYS.concat(["comparison"]),
+    timeline: COMMON_KEYS.concat(["events"])
+  };
+  var IMAGE_COUNT_BY_LAYOUT = { banner: 1, corner: 1, pair: 2, feature: 3, grid: 4 };
+  var SECTION_KEYS = {
+    text: ["kind", "title", "body"],
+    bullets: ["kind", "title", "items"],
+    table: ["kind", "title", "columns", "rows"],
+    media: ["kind", "title", "media"]
+  };
+
+  function httpsUrl(value) {
+    if (typeof value !== "string") return false;
+    var url = value.trim();
+    if (!url || url !== value || CONTROL_CHARS.test(url)) return false;
+    var match = /^https:\/\//i.exec(url);
+    if (!match) return false;
+    var rest = url.slice(match[0].length);
+    return !!rest && rest.charAt(0) !== "/" && !/\s/.test(rest);
+  }
+  function validateMedia(media, where) {
+    if (!isObject(media)) return fail(where, "must be an object with layout and images");
+    var unknown = knownKeys(media, ["layout", "images"], where);
+    if (unknown) return unknown;
+    if (typeof media.layout !== "string" || !owns(IMAGE_COUNT_BY_LAYOUT, media.layout)) {
+      return fail(where + ".layout", "must be one of banner, corner, pair, feature, or grid");
+    }
+    var expected = IMAGE_COUNT_BY_LAYOUT[media.layout];
+    if (!Array.isArray(media.images)) return fail(where + ".images", "must be an array of images");
+    if (media.images.length !== expected) {
+      return fail(where + ".images", 'must list exactly ' + expected + " image" + (expected === 1 ? "" : "s") + ' for layout "' + media.layout + '" (received ' + media.images.length + ")");
+    }
+    for (var i = 0; i < media.images.length; i += 1) {
+      var problem = validateImage(media.images[i], where + ".images[" + i + "]");
+      if (problem) return problem;
+    }
+    return null;
+  }
+  function columnsProblem(columns, where) {
+    if (!Array.isArray(columns) || columns.length === 0) return fail(where, "must list at least one column");
+    for (var i = 0; i < columns.length; i += 1) {
+      if (!isText(columns[i])) return fail(where + "[" + i + "]", "must be a non-empty string");
+    }
+    return null;
+  }
+  function cellsProblem(cells, columns, where) {
+    if (!Array.isArray(cells)) return fail(where, "must be an array of cell strings");
+    if (cells.length !== columns.length) {
+      return fail(where, "has " + cells.length + " cell" + (cells.length === 1 ? "" : "s") + " but " + columns.length + " columns are declared");
+    }
+    for (var i = 0; i < cells.length; i += 1) {
+      if (typeof cells[i] !== "string") return fail(where + "[" + i + "]", "must be a string");
+    }
+    return null;
+  }
+  function validateSection(section, where) {
+    if (!isObject(section)) return fail(where, "must be an object with a kind");
+    if (typeof section.kind !== "string" || !owns(SECTION_KEYS, section.kind)) {
+      return fail(where + ".kind", "must be one of text, bullets, table, or media");
+    }
+    var unknown = knownKeys(section, SECTION_KEYS[section.kind], where);
+    if (unknown) return unknown;
+    var title = optionalText(section, "title", where + ".title");
+    if (title) return title;
+    if (section.kind === "text") {
+      if (!isText(section.body)) return fail(where + ".body", "must be a non-empty string");
+      return null;
+    }
+    if (section.kind === "bullets") {
+      if (!Array.isArray(section.items) || section.items.length === 0) return fail(where + ".items", "must be a non-empty array of strings");
+      for (var i = 0; i < section.items.length; i += 1) {
+        if (!isText(section.items[i])) return fail(where + ".items[" + i + "]", "must be a non-empty string");
+      }
+      return null;
+    }
+    if (section.kind === "table") {
+      var columns = columnsProblem(section.columns, where + ".columns");
+      if (columns) return columns;
+      if (!Array.isArray(section.rows)) return fail(where + ".rows", "must be an array");
+      for (var r = 0; r < section.rows.length; r += 1) {
+        var cells = cellsProblem(section.rows[r], section.columns, where + ".rows[" + r + "]");
+        if (cells) return cells;
+      }
+      return null;
+    }
+    return validateMedia(section.media, where + ".media");
+  }
+  function validateSections(sections, where) {
+    if (!Array.isArray(sections)) return fail(where, "must be an array of sections");
+    for (var i = 0; i < sections.length; i += 1) {
+      var problem = validateSection(sections[i], where + "[" + i + "]");
+      if (problem) return problem;
+    }
+    return null;
+  }
+  function validateSources(sources, where) {
+    if (!Array.isArray(sources) || sources.length === 0) return fail(where, "must list at least one source");
+    for (var i = 0; i < sources.length; i += 1) {
+      var source = sources[i];
+      var sourcePath = where + "[" + i + "]";
+      if (!isObject(source)) return fail(sourcePath, "must be an object with label and url");
+      var unknown = knownKeys(source, ["label", "url"], sourcePath);
+      if (unknown) return unknown;
+      if (!isText(source.label)) return fail(sourcePath + ".label", "must be a non-empty string");
+      if (!httpsUrl(source.url)) return fail(sourcePath + ".url", "must be an https URL");
+    }
+    return null;
+  }
+  function validateConclusion(conclusion, where) {
+    if (!isObject(conclusion)) return fail(where, "must be an object with text");
+    var unknown = knownKeys(conclusion, ["label", "text"], where);
+    if (unknown) return unknown;
+    var label = optionalText(conclusion, "label", where + ".label");
+    if (label) return label;
+    if (!isText(conclusion.text)) return fail(where + ".text", "must be a non-empty string");
+    return null;
+  }
+  function validateComparison(comparison, where) {
+    if (!isObject(comparison)) return fail(where, "must be an object with columns and rows");
+    var unknown = knownKeys(comparison, ["columns", "rows"], where);
+    if (unknown) return unknown;
+    if (!Array.isArray(comparison.columns) || comparison.columns.length < 2) {
+      return fail(where + ".columns", "must list at least two columns to compare");
+    }
+    for (var i = 0; i < comparison.columns.length; i += 1) {
+      if (!isText(comparison.columns[i])) return fail(where + ".columns[" + i + "]", "must be a non-empty string");
+    }
+    if (!Array.isArray(comparison.rows) || comparison.rows.length === 0) {
+      return fail(where + ".rows", "must contain at least one comparison row");
+    }
+    for (var r = 0; r < comparison.rows.length; r += 1) {
+      var row = comparison.rows[r];
+      var rowPath = where + ".rows[" + r + "]";
+      if (!isObject(row)) return fail(rowPath, "must be an object with label and cells");
+      var rowUnknown = knownKeys(row, ["label", "cells"], rowPath);
+      if (rowUnknown) return rowUnknown;
+      if (!isText(row.label)) return fail(rowPath + ".label", "must be a non-empty string");
+      var cells = cellsProblem(row.cells, comparison.columns, rowPath + ".cells");
+      if (cells) return cells;
+    }
+    return null;
+  }
+  function validateEvents(events, where) {
+    if (!Array.isArray(events) || events.length === 0) return fail(where, "must be an array with at least one node");
+    for (var i = 0; i < events.length; i += 1) {
+      var event = events[i];
+      var eventPath = where + "[" + i + "]";
+      if (!isObject(event)) return fail(eventPath, "must be an object with label, title, and body");
+      var unknown = knownKeys(event, ["label", "title", "body", "media"], eventPath);
+      if (unknown) return unknown;
+      if (!isText(event.label)) return fail(eventPath + ".label", "must be a non-empty string");
+      if (!isText(event.title)) return fail(eventPath + ".title", "must be a non-empty string");
+      if (!isText(event.body)) return fail(eventPath + ".body", "must be a non-empty string");
+      if (owns(event, "media") && event.media !== undefined) {
+        var media = validateMedia(event.media, eventPath + ".media");
+        if (media) return media;
+      }
+    }
+    return null;
+  }
+
+  var allowedKeys = owns(KEYS_BY_KIND, kind) ? KEYS_BY_KIND[kind] : COMMON_KEYS;
+  if (!isObject(raw)) return fail("state", "must be a JSON object");
+  var unknownTop = knownKeys(raw, allowedKeys, "state");
+  if (unknownTop) return unknownTop;
+  var language = canonicalLanguage(raw.uiLanguage);
+  if (!language) return fail("uiLanguage", "must be one of zh, zh-TW, en, ja, or ko");
+  if (!isText(raw.title)) return fail("title", "must be a non-empty string");
+  var value = { uiLanguage: language, title: raw.title };
+  var subtitle = optionalText(raw, "subtitle", "subtitle");
+  if (subtitle) return subtitle;
+  if (owns(raw, "subtitle") && raw.subtitle !== undefined) value.subtitle = raw.subtitle;
+  var lead = optionalText(raw, "lead", "lead");
+  if (lead) return lead;
+  if (owns(raw, "lead") && raw.lead !== undefined) value.lead = raw.lead;
+  if (owns(raw, "media") && raw.media !== undefined) {
+    var mediaProblem = validateMedia(raw.media, "media");
+    if (mediaProblem) return mediaProblem;
+    value.media = raw.media;
+  }
+  if (owns(raw, "sections") && raw.sections !== undefined) {
+    var sectionsProblem = validateSections(raw.sections, "sections");
+    if (sectionsProblem) return sectionsProblem;
+    value.sections = raw.sections;
+  }
+  if (owns(raw, "sources") && raw.sources !== undefined) {
+    var sourcesProblem = validateSources(raw.sources, "sources");
+    if (sourcesProblem) return sourcesProblem;
+    value.sources = raw.sources;
+  }
+  if (owns(raw, "conclusion") && raw.conclusion !== undefined) {
+    var conclusionProblem = validateConclusion(raw.conclusion, "conclusion");
+    if (conclusionProblem) return conclusionProblem;
+    value.conclusion = raw.conclusion;
+  }
+  if (kind === "comparison") {
+    var comparisonProblem = validateComparison(raw.comparison, "comparison");
+    if (comparisonProblem) return comparisonProblem;
+    value.comparison = raw.comparison;
+  }
+  if (kind === "timeline") {
+    var eventsProblem = validateEvents(raw.events, "events");
+    if (eventsProblem) return eventsProblem;
+    value.events = raw.events;
+  }
+  return { ok: true, value: value };
+}
+
+  function el(tag, className, text) {
+    var node = doc.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+  function createImage(image) {
+    var node = doc.createElement("img");
+    node.setAttribute("alt", image.alt);
+    node.setAttribute("loading", "lazy");
+    node.setAttribute("data-fit", image.fit === "cover" ? "cover" : "contain");
+    if (image.position) node.style.objectPosition = image.position;
+    node.src = image.src;
+    return node;
+  }
+  function createFigure(image) {
+    var figure = el("figure", "pc-fig");
+    var frame = el("span", "pc-fig__frame");
+    frame.appendChild(createImage(image));
+    figure.appendChild(frame);
+    if (image.caption) figure.appendChild(el("figcaption", "pc-fig__cap", image.caption));
+    return figure;
+  }
+  function createCorner(image) {
+    var figure = el("figure", "pc-corner");
+    var frame = el("span", "pc-corner__frame");
+    frame.appendChild(createImage(image));
+    figure.appendChild(frame);
+    if (image.caption) figure.appendChild(el("figcaption", "pc-corner__cap", image.caption));
+    return figure;
+  }
+  function createMedia(media, title, asSection) {
+    if (media.layout === "corner") {
+      var corner = el("section", asSection ? "pc-sec pc-sec-corner" : "pc-sec-corner");
+      var text = el("div", "pc-sec-corner__text");
+      if (title) text.appendChild(el("h2", "pc-sec__title", title));
+      corner.appendChild(text);
+      corner.appendChild(createCorner(media.images[0]));
+      return corner;
+    }
+    var box = el("div", (asSection ? "pc-sec " : "") + "pc-media pc-media--" + media.layout);
+    if (title) box.appendChild(el("h2", "pc-sec__title", title));
+    var grid = el("div", "pc-media__grid");
+    for (var i = 0; i < media.images.length; i += 1) {
+      var figure = createFigure(media.images[i]);
+      if (media.layout === "feature" && i === 0) figure.className = "pc-fig pc-fig--lead";
+      grid.appendChild(figure);
+    }
+    box.appendChild(grid);
+    return box;
+  }
+  function appendTitleBlock(container, state, inlineCorner) {
+    if (state.subtitle) container.appendChild(el("p", "pc-eyebrow", state.subtitle));
+    container.appendChild(el("h1", "pc-title", state.title));
+    // A narrow card floats a second copy of the corner picture beside the lead;
+    // the stylesheet shows exactly one of the two copies at any width.
+    if (inlineCorner) {
+      var inline = createCorner(inlineCorner);
+      inline.className = "pc-corner pc-corner--inline";
+      container.appendChild(inline);
+    }
+    if (state.lead) container.appendChild(el("p", "pc-lead", state.lead));
+  }
+  function createHeader(state, cornerMedia) {
+    if (!cornerMedia) {
+      var plain = el("header", "pc-head");
+      appendTitleBlock(plain, state);
+      return plain;
+    }
+    var head = el("header", "pc-head pc-head--corner");
+    var text = el("div", "pc-head__text");
+    appendTitleBlock(text, state, cornerMedia.images[0]);
+    head.appendChild(text);
+    var side = createCorner(cornerMedia.images[0]);
+    side.className = "pc-corner pc-corner--side";
+    head.appendChild(side);
+    return head;
+  }
+  function createTable(columns, rows, firstColumnIsLabel, language) {
+    var scroll = el("div", "pc-scroll");
+    scroll.setAttribute("tabindex", "0");
+    scroll.setAttribute("role", "region");
+    scroll.setAttribute("aria-label", TEXT[language].tableRegion);
+    var table = el("table", firstColumnIsLabel ? "pc-table pc-table--compare" : "pc-table");
+    if (firstColumnIsLabel) {
+      var colgroup = doc.createElement("colgroup");
+      var dimension = doc.createElement("col");
+      dimension.className = "pc-table__dim";
+      colgroup.appendChild(dimension);
+      for (var c = 1; c < columns.length; c += 1) colgroup.appendChild(doc.createElement("col"));
+      table.appendChild(colgroup);
+    }
+    var thead = doc.createElement("thead");
+    var headRow = doc.createElement("tr");
+    for (var i = 0; i < columns.length; i += 1) {
+      var th = el("th", null, columns[i]);
+      th.setAttribute("scope", "col");
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    var tbody = doc.createElement("tbody");
+    for (var r = 0; r < rows.length; r += 1) {
+      var row = rows[r];
+      var tr = doc.createElement("tr");
+      var cells = row.cells || row;
+      if (firstColumnIsLabel) {
+        var label = row.label;
+        var labelCell = el("th", null, label);
+        labelCell.setAttribute("scope", "row");
+        tr.appendChild(labelCell);
+      }
+      for (var j = 0; j < cells.length; j += 1) tr.appendChild(el("td", null, cells[j]));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    return scroll;
+  }
+  /*
+   * A table of four or more columns is also written as one card per row for a
+   * narrow card: the first cell titles the card, the other cells follow as
+   * "column: value" pairs. The stylesheet shows the table or the cards, never
+   * both, so assistive technology meets only the one on screen.
+   */
+  function createRowCards(columns, rows) {
+    var list = el("div", "pc-rows");
+    list.setAttribute("role", "list");
+    for (var r = 0; r < rows.length; r += 1) {
+      var card = el("div", "pc-row");
+      card.setAttribute("role", "listitem");
+      card.appendChild(el("h3", "pc-row__title", rows[r][0]));
+      var fields = el("dl", "pc-row__fields");
+      for (var c = 1; c < columns.length; c += 1) {
+        var field = el("div", "pc-row__field");
+        field.appendChild(el("dt", "pc-row__key", columns[c]));
+        field.appendChild(el("dd", "pc-row__value", rows[r][c]));
+        fields.appendChild(field);
+      }
+      card.appendChild(fields);
+      list.appendChild(card);
+    }
+    return list;
+  }
+  function createBullets(items) {
+    var list = el("ul", "pc-list");
+    for (var i = 0; i < items.length; i += 1) {
+      var item = el("li", "pc-item");
+      item.appendChild(el("span", "pc-item__idx", (i + 1 < 10 ? "0" : "") + (i + 1)));
+      item.appendChild(el("p", "pc-item__text", items[i]));
+      list.appendChild(item);
+    }
+    return list;
+  }
+  function createSection(section, language) {
+    if (section.kind === "media") return createMedia(section.media, section.title || null, true);
+    var box = el("section", "pc-sec");
+    if (section.title) box.appendChild(el("h2", "pc-sec__title", section.title));
+    if (section.kind === "text") {
+      var lines = String(section.body).split(/\n+/);
+      for (var i = 0; i < lines.length; i += 1) {
+        if (lines[i].trim()) box.appendChild(el("p", "pc-text", lines[i]));
+      }
+    } else if (section.kind === "bullets") {
+      box.appendChild(createBullets(section.items));
+    } else if (section.kind === "table") {
+      box.appendChild(createTable(section.columns, section.rows, false, language));
+      if (section.columns.length >= 4) {
+        box.className = "pc-sec pc-sec--wide-table";
+        box.appendChild(createRowCards(section.columns, section.rows));
+      }
+    }
+    return box;
+  }
+  function appendSections(container, sections, language) {
+    if (!sections || !sections.length) return;
+    for (var i = 0; i < sections.length; i += 1) container.appendChild(createSection(sections[i], language));
+  }
+  /*
+   * The comparison is written twice: the table a wide card shows, and, for a
+   * narrow card, one group per dimension listing every option's value, with the
+   * same table kept behind a "view table" disclosure that scrolls sideways.
+   * The stylesheet shows one form at a time.
+   */
+  function createComparisonGroups(comparison) {
+    var groups = el("div", "pc-cmp__groups");
+    for (var r = 0; r < comparison.rows.length; r += 1) {
+      var row = comparison.rows[r];
+      var group = el("section", "pc-cmp__group");
+      group.appendChild(el("h3", "pc-cmp__dim", row.label));
+      var values = el("ul", "pc-cmp__vals");
+      for (var c = 0; c < comparison.columns.length; c += 1) {
+        var value = el("li", "pc-cmp__val");
+        value.appendChild(el("span", "pc-cmp__opt", comparison.columns[c]));
+        value.appendChild(el("span", "pc-cmp__text", row.cells[c]));
+        values.appendChild(value);
+      }
+      group.appendChild(values);
+      groups.appendChild(group);
+    }
+    return groups;
+  }
+  function createComparison(comparison, language) {
+    var box = el("section", "pc-sec pc-cmp");
+    var columns = [TEXT[language].dimension].concat(comparison.columns);
+    var wide = createTable(columns, comparison.rows, true, language);
+    wide.className = "pc-scroll pc-cmp__wide";
+    box.appendChild(wide);
+    box.appendChild(createComparisonGroups(comparison));
+    var disclosure = el("details", "pc-cmp__table");
+    disclosure.appendChild(el("summary", "pc-cmp__toggle", TEXT[language].viewTable));
+    disclosure.appendChild(createTable(columns, comparison.rows, true, language));
+    box.appendChild(disclosure);
+    return box;
+  }
+  function createTimeline(events) {
+    var list = el("ol", "pc-tl");
+    for (var i = 0; i < events.length; i += 1) {
+      var event = events[i];
+      var item = el("li", "pc-tl__item");
+      item.appendChild(el("span", "pc-tl__chip", event.label));
+      var node = el("div", "pc-tl__node");
+      node.appendChild(el("h3", "pc-tl__title", event.title));
+      node.appendChild(el("p", "pc-tl__body", event.body));
+      if (event.media) node.appendChild(createMedia(event.media, null, false));
+      item.appendChild(node);
+      list.appendChild(item);
+    }
+    return list;
+  }
+  function createConclusion(conclusion, language) {
+    var box = el("div", "pc-key");
+    box.appendChild(el("span", "pc-key__label", conclusion.label || TEXT[language].conclusion));
+    box.appendChild(el("p", "pc-key__text", conclusion.text));
+    return box;
+  }
+  function createSources(sources, language) {
+    var box = el("div", "pc-src");
+    box.appendChild(el("span", "pc-src__label", TEXT[language].sources));
+    var list = el("ul", "pc-src__list");
+    for (var i = 0; i < sources.length; i += 1) {
+      var item = el("li", "pc-src__item");
+      var link = el("a", null, sources[i].label);
+      link.setAttribute("href", sources[i].url);
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+      item.appendChild(link);
+      list.appendChild(item);
+    }
+    box.appendChild(list);
+    return box;
+  }
+  /*
+   * Reading order, fixed per kind:
+   *   overview   header, top-level media block, sections, conclusion, sources
+   *   comparison header, top-level media block, the comparison table, then the
+   *              supporting sections, conclusion, sources
+   *   timeline   header, top-level media block, the event nodes, then the
+   *              supporting sections, conclusion, sources
+   * A top-level banner sits above the header, below the titlebar bleed zone;
+   * a top-level corner image sits beside the title inside the header.
+   */
+  function render(state) {
+    var root = doc.getElementById("pc-root");
+    if (!root) return;
+    clear(root);
+    var language = state.uiLanguage;
+    doc.documentElement.setAttribute("lang", language);
+    var media = state.media;
+    var hero = media && media.layout === "banner" ? media : null;
+    if (hero) {
+      var heroBox = el("div", "pc-hero");
+      heroBox.appendChild(createFigure(hero.images[0]));
+      root.appendChild(heroBox);
+    }
+    var column = el("div", hero ? "pc-col pc-col--after-hero" : "pc-col");
+    var corner = media && media.layout === "corner" ? media : null;
+    var block = media && (media.layout === "pair" || media.layout === "feature" || media.layout === "grid") ? media : null;
+    column.appendChild(createHeader(state, corner));
+    if (block) column.appendChild(createMedia(block, null, false));
+    if (KIND === "comparison") column.appendChild(createComparison(state.comparison, language));
+    else if (KIND === "timeline") column.appendChild(createTimeline(state.events));
+    appendSections(column, state.sections, language);
+    if (state.conclusion) column.appendChild(createConclusion(state.conclusion, language));
+    if (state.sources) column.appendChild(createSources(state.sources, language));
+    root.appendChild(column);
+  }
+  function resolveLanguage(snapshot) {
+    var validated = validatePresentationState(KIND, snapshot);
+    if (validated.ok === true) return validated.value.uiLanguage;
+    var canon = canonicalLanguageFor(snapshot && snapshot.uiLanguage);
+    return canon || "en";
+  }
+  function canonicalLanguageFor(value) {
+    if (typeof value !== "string") return null;
+    var normalized = value.trim().replace(/_/g, "-").toLowerCase();
+    if (normalized === "zh" || /^zh-(hans|cn|sg)(-|$)/.test(normalized)) return "zh";
+    if (normalized === "zh-tw" || /^zh-(hant|hk)(-|$)/.test(normalized)) return "zh-TW";
+    if (normalized === "en" || normalized.indexOf("en-") === 0) return "en";
+    if (normalized === "ja" || normalized.indexOf("ja-") === 0) return "ja";
+    if (normalized === "ko" || normalized.indexOf("ko-") === 0) return "ko";
+    return null;
+  }
+  var lastRenderedStateJson = null;
+  function showError(message, language) {
+    lastRenderedStateJson = null;
+    var root = doc.getElementById("pc-root");
+    if (!root) return;
+    clear(root);
+    var box = el("div", "pc-error");
+    box.setAttribute("role", "alert");
+    box.appendChild(el("p", "pc-error__title", TEXT[language].errorTitle));
+    box.appendChild(el("p", "pc-error__detail", message));
+    root.appendChild(box);
+  }
+  function readSnapshot() {
+    var node = doc.querySelector('script[type="application/json"][data-card-state]');
+    if (!node) return { present: false };
+    try {
+      return { present: true, value: JSON.parse(node.textContent || "") };
+    } catch (error) {
+      return { present: true, broken: true };
+    }
+  }
+  /*
+   * A state burned into the document by the mint is validated as the card
+   * boots. When it is bad the reader still gets the plain error face, and then
+   * the boot throws the same actionable message: the mint's own rehearsal
+   * catches that throw and refuses to cast the card, so a broken state fails
+   * loudly at cast time instead of being shipped as a card that merely looks
+   * broken. Host memory that has gone bad is a different case and only shows
+   * the face, in applyHostState.
+   */
+  function failAndThrow(message, language) {
+    showError(message, language);
+    throw new Error(message);
+  }
+  function draw(snapshot) {
+    if (snapshot.broken) {
+      failAndThrow("presentation state: the burned state snapshot is not valid JSON", canonicalLanguageFor(null) || "en");
+      return;
+    }
+    var validated = validatePresentationState(KIND, snapshot.value);
+    if (validated.ok === true) {
+      lastRenderedStateJson = JSON.stringify(validated.value);
+      render(validated.value);
+      return;
+    }
+    failAndThrow(validated.message, resolveLanguage(snapshot.value));
+  }
+  function applyHostState(hostState) {
+    var validated = validatePresentationState(KIND, hostState);
+    if (validated.ok === true) {
+      var serialized = JSON.stringify(validated.value);
+      if (serialized === lastRenderedStateJson) return;
+      lastRenderedStateJson = serialized;
+      render(validated.value);
+      return;
+    }
+    // Per-instance memory that has gone bad is shown, not thrown: the card is
+    // already minted, and failing here would leave the reader with nothing.
+    showError(validated.message, resolveLanguage(hostState));
+  }
+  function tryHostState() {
+    var bridge = window.card;
+    if (!bridge || typeof bridge !== "object") return;
+    var stateApi = bridge.state;
+    if (!stateApi || typeof stateApi.get !== "function") return;
+    var pending;
+    try { pending = stateApi.get(); } catch (error) { return; }
+    if (!pending || typeof pending.then !== "function") return;
+    pending.then(function (envelope) {
+      if (!envelope || envelope.ok !== true) return;
+      var result = envelope.result;
+      var hostState = result && result.state;
+      if (!hostState || typeof hostState !== "object" || Array.isArray(hostState)) return;
+      applyHostState(hostState);
+    }, function () { /* keep the baked face */ });
+  }
+  function boot() {
+    draw(readSnapshot());
+    tryHostState();
+  }
+  boot();
+})();</script>
+</body>
+</html>

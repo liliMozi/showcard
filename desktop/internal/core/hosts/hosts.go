@@ -31,17 +31,25 @@ type HostStatus struct {
 const triggerSkillMD = `---
 name: showcard
 description: >-
-  Present reading digests, structured comparisons, or interactive tools as
-  warm-paper Showcards inline in chat using the showcard MCP server.
+  Present reading digests, structured comparisons, timelines, slide decks (PPT),
+  and interactive Hana Magic Cards inline in chat using the showcard MCP server.
 ---
 
-# Showcard
+# Showcard & Hana Official Cards
 
-When the user asks for a visual summary card, comparison table, or interactive mini-card:
+When the user asks for a visual summary card, comparison table, timeline, PPT slide deck, or interactive mini-card:
 
-1. Call ` + "`list_recipes`" + ` or ` + "`get_card_recipe`" + ` to load installed Showcard recipes and the warm-paper House Style variables.
-2. Author clean, self-contained HTML using those CSS variables (` + "`--bg-card`" + `, ` + "`--text`" + `, ` + "`--border`" + `, ` + "`--accent`" + `, ` + "`--font-serif`" + `, ` + "`--font-ui`" + `) and ` + "`window.card.state`" + ` for persistent state.
-3. Call ` + "`show_card`" + ` with ` + "`title`" + `, ` + "`html`" + `, and optional ` + "`state`" + `.
+1. Call ` + "`list_recipes`" + ` to inspect installed recipes, then call ` + "`get_card_recipe(recipeId)`" + ` for its exact schema and House Style guide.
+2. **Official Hana templates (` + "`castMode: \"state\"`" + ` — fastest, no HTML needed)**: pass ` + "`recipeId`" + ` and ` + "`state`" + ` directly to ` + "`show_card({ title, recipeId, state })`" + `:
+   - ` + "`hana-folio-overview`" + `: 花笺 · 概览卡（导语、分节、要点、表格、来源、结论）
+   - ` + "`hana-folio-comparison`" + `: 花笺 · 对比卡（多列对比矩阵与结论）
+   - ` + "`hana-folio-timeline`" + `: 花笺 · 时间线卡（阶段与事件脉络）
+   - ` + "`hana-folio-slides`" + `: 花笺 · 幻灯片 PPT（12 种页型、7 种 SVG 图表、键盘翻页）
+   - ` + "`hana-magic-todo`" + `: 魔法卡片 · 待办清单（可勾选、增删、双向同步）
+   - ` + "`hana-magic-pomodoro`" + `: 魔法卡片 · 专注番茄钟
+   - ` + "`hana-magic-piano`" + `: 魔法卡片 · 双八度钢琴
+   - ` + "`hana-magic-note`" + `: 魔法卡片 · 纸感便签
+3. **Custom HTML cards (` + "`hana-card-style`" + `)**: when no template fits, author clean self-contained HTML using host CSS variables (` + "`--bg-card`" + `, ` + "`--text`" + `, ` + "`--border`" + `, ` + "`--accent`" + `, ` + "`--font-serif`" + `, ` + "`--font-ui`" + `) and ` + "`window.card.state`" + `, then call ` + "`show_card({ title, html, state })`" + `.
 `
 
 // DetectAll inspects the 4 target Coding Agents read-only.
@@ -156,6 +164,7 @@ func Install(env Env, hostID string) (string, error) {
 		return "已安装 Antigravity 插件，无需重启即可生效", nil
 
 	case "codex":
+		_ = os.RemoveAll(filepath.Join(env.HomeDir, ".codex", "skills", "showcard"))
 		cfgPath := filepath.Join(env.HomeDir, ".codex", "config.toml")
 		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
 			return "", err
@@ -170,7 +179,11 @@ func Install(env Env, hostID string) (string, error) {
 		if err := os.WriteFile(cfgPath, []byte(updated), 0o600); err != nil {
 			return "", err
 		}
-		return "已写入 Codex MCP 配置（原文件已备份为 config.toml.showcard.bak）", nil
+		skillDir := filepath.Join(env.HomeDir, ".codex", "skills", "showcard")
+		if err := os.MkdirAll(skillDir, 0o755); err == nil {
+			_ = os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte(triggerSkillMD), 0o644)
+		}
+		return "已写入 Codex MCP 配置与触发 Skill（原配置已备份为 config.toml.showcard.bak）", nil
 
 	case "claude-code":
 		skillPath := filepath.Join(env.HomeDir, ".claude", "skills", "showcard", "SKILL.md")
@@ -203,6 +216,7 @@ func Uninstall(env Env, hostID string) error {
 	case "antigravity":
 		return os.RemoveAll(filepath.Join(env.HomeDir, ".gemini", "config", "plugins", "showcard"))
 	case "codex":
+		_ = os.RemoveAll(filepath.Join(env.HomeDir, ".codex", "skills", "showcard"))
 		cfgPath := filepath.Join(env.HomeDir, ".codex", "config.toml")
 		b, err := os.ReadFile(cfgPath)
 		if err != nil {

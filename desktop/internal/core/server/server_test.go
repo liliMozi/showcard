@@ -85,7 +85,7 @@ func TestServerEndpointsAndSecurity(t *testing.T) {
 	badResp.Body.Close()
 
 	// Recipe live preview
-	pResp, err := http.Get(srv.RecipePreviewURL("editorial-ladder", false))
+	pResp, err := http.Get(srv.RecipePreviewURL("hana-folio-comparison", false))
 	if err != nil || pResp.StatusCode != http.StatusOK {
 		t.Fatalf("recipe preview failed: err=%v", err)
 	}

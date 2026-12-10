@@ -3,6 +3,7 @@ package shell
 import (
 	"encoding/json"
 	"html"
+	"regexp"
 	"strings"
 )
 
@@ -18,30 +19,37 @@ type CardSnapshot struct {
 }
 
 // HouseStyleGuide is the concise Showcard warm-paper authoring manual served via MCP.
-const HouseStyleGuide = `# Showcard House Style & Authoring Guide
+const HouseStyleGuide = `# Showcard & Hana House Style Guide
 
-When creating a Showcard via show_card, follow these guidelines so the card matches the warm-paper editorial aesthetic in both inline chat streams and detached desktop windows.
+## 0. Prefer Installed Official Hana Templates (Fastest & Highest Craft)
+When an installed template fits, call get_card_recipe(recipeId) to inspect its state schema and call show_card({ title, recipeId, state }) directly without writing HTML:
+- Reading & presentations (Hana Folio): hana-folio-overview, hana-folio-comparison, hana-folio-timeline, hana-folio-slides (12-type PPT deck with 7 chart types)
+- Interactive daily cards (Hana Magic Cards): hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note
 
-## 1. Host-injected CSS variables (always use variables instead of hardcoded light/dark colors)
+## 1. Host-Injected CSS Variables (For Custom HTML Cards)
+Always consume CSS variables instead of hardcoded light/dark colors so cards adapt to both Warm Paper and Midnight themes:
 - Paper & surface: --bg (#F8F4ED / #383E43), --bg-card (#FCFAF5 / #41484E), --sidebar-bg (#F4F0EA / #31363A)
 - Ink: --text (#3B3D3F / #EBEEF0), --text-light, --text-muted (#6B6F73 / #C5CACE)
 - Structure & accent: --border, --accent (#537D96 / #93BCD8), --accent-hover, --accent-light, --green, --danger
 - Typography & spacing: --font-serif, --font-ui, --font-mono, --radius-chat-card, --space-xs, --space-sm, --space-md, --space-lg
 
-## 2. Editorial layout pattern
-- Start with an optional small eyebrow line (.sc-eyebrow in var(--accent)), followed by a bold serif headline (.sc-title, var(--font-serif)) and a concise muted subtitle (.sc-sub).
-- Use restrained tables (.sc-table) with var(--sidebar-bg) headers and hairline var(--border) dividers.
+## 2. Hana KAMI Ink-Dyed Palette (Charts & Subtle Accents, Max 2-3 per Card)
+1. Distant mountain blue: #537D96 (primary accent)
+2. Ink blue: #1B365D (deep emphasis / secondary series)
+3. Seal ochre: #9D5F4D (warm stamp accent, sparingly)
+4. Ink green: #4A6B4A (success / positive data)
+5. Warm gray: #8F867B (neutral baseline)
+6. Deep vermilion: #8B2C1F (error / negative only)
+
+## 3. Editorial Layout & Persistent State
+- Use serif for headlines (--font-serif) and sans-serif (--font-ui) for tables, labels, and controls. No left accent bars on headings.
 - Never declare height: 100vh unconditionally; put full-height flex rules strictly behind html[data-card-sizing="viewport"].
 - Never embed external CDN scripts, external fonts, or secrets/tokens.
-
-## 3. Persistent interactive state (window.card.state)
-- Read state: const res = await window.card.state.get(); const st = res.ok ? res.result.state : {};
-- Persist updates: await window.card.state.set(key, value) or await window.card.state.set(fullObject).
-- State stays synced between inline chat cards and detached desktop windows automatically.
+- Persistent interactive state: window.card.state.get() / window.card.state.set(key, value) (or [data-persist="key"] on inputs/textareas). State syncs live between inline chat cards and detached desktop windows.
 `
 
-// HanaThemeCSS provides the Evergarden/Hana warm-paper and midnight CSS token system + editorial defaults.
-const HanaThemeCSS = `
+// HanaThemeVarsCSS defines both standard Showcard CSS variables and Hana's --hana-* custom-profile tokens.
+const HanaThemeVarsCSS = `
 :root {
   --bg: #F8F4ED;
   --bg-card: #FCFAF5;
@@ -56,6 +64,9 @@ const HanaThemeCSS = `
   --accent-rgb: 83, 125, 150;
   --green: #3F7D58;
   --danger: #8B3A3A;
+  --overlay-subtle: rgba(59, 61, 63, 0.05);
+  --radius-card: 8px;
+  --control-radius: 8px;
   --radius-chat-card: 12px;
   --radius-chat-card-inner: 6px;
   --corner-radius-scale: 1;
@@ -67,6 +78,24 @@ const HanaThemeCSS = `
   --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   --card-shadow: 0 2px 10px rgba(59, 61, 63, 0.08), 0 1px 2px rgba(59, 61, 63, 0.04);
+
+  --hana-bg: var(--bg);
+  --hana-bg-card: var(--bg-card);
+  --hana-sidebar-bg: var(--sidebar-bg);
+  --hana-text: var(--text);
+  --hana-text-light: var(--text-light);
+  --hana-text-muted: var(--text-muted);
+  --hana-border: var(--border);
+  --hana-accent: var(--accent);
+  --hana-accent-hover: var(--accent-hover);
+  --hana-accent-light: var(--accent-light);
+  --hana-accent-rgb: var(--accent-rgb);
+  --hana-green: var(--green);
+  --hana-danger: var(--danger);
+  --hana-corner-radius-scale: var(--corner-radius-scale);
+  --hana-font-ui: var(--font-ui);
+  --hana-font-serif: var(--font-serif);
+  --hana-font-mono: var(--font-mono);
 }
 html[data-theme="dark"] {
   --bg: #383E43;
@@ -82,8 +111,13 @@ html[data-theme="dark"] {
   --accent-rgb: 147, 188, 216;
   --green: #4F946B;
   --danger: #E0938E;
+  --overlay-subtle: rgba(235, 238, 240, 0.08);
   --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
 }
+`
+
+// HanaThemeCSS provides the Evergarden/Hana warm-paper and midnight CSS token system + editorial defaults.
+const HanaThemeCSS = HanaThemeVarsCSS + `
 * { box-sizing: border-box; }
 .sc-doc {
   font-family: var(--font-ui);
@@ -160,12 +194,124 @@ html[data-theme="dark"] {
 }
 `
 
+const dataPersistBinderJS = `
+  function bindDataPersist(root) {
+    if (!root || !window.card || !window.card.state) return;
+    const els = root.querySelectorAll('[data-persist]');
+    if (!els.length) return;
+    const hydrate = (st) => {
+      if (!st || typeof st !== 'object') return;
+      for (const el of els) {
+        const key = el.getAttribute('data-persist');
+        if (!key || !(key in st)) continue;
+        if (document.activeElement === el) continue;
+        if (el.type === 'checkbox') el.checked = Boolean(st[key]);
+        else if (st[key] !== undefined && st[key] !== null) el.value = String(st[key]);
+      }
+    };
+    window.card.state.get().then((env) => {
+      if (env && env.ok && env.result && env.result.state) hydrate(env.result.state);
+    }, () => {});
+    if (typeof window.card.state.onChange === 'function') {
+      window.card.state.onChange((st) => hydrate(st));
+    }
+    for (const el of els) {
+      if (el.__scPersistBound) continue;
+      el.__scPersistBound = true;
+      const key = el.getAttribute('data-persist');
+      if (!key) continue;
+      const evName = (el.type === 'checkbox' || el.tagName === 'SELECT') ? 'change' : 'input';
+      el.addEventListener(evName, () => {
+        const val = el.type === 'checkbox' ? Boolean(el.checked) : el.value;
+        const p = window.card.state.set(key, val);
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      });
+    }
+  }
+`
+
+var (
+	reHTMLOpenTag       = regexp.MustCompile(`(?i)<html\b([^>]*)>`)
+	reHeadOpenTag       = regexp.MustCompile(`(?i)<head\b[^>]*>`)
+	reDataCardStateTag  = regexp.MustCompile(`(?is)<script\b[^>]*\bdata-card-state\b[^>]*>.*?</script>`)
+	reDataSizingAttr    = regexp.MustCompile(`(?i)\bdata-card-sizing\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	reDataThemeAttr     = regexp.MustCompile(`(?i)\bdata-theme\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+)
+
 func safeJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return "null"
 	}
 	return strings.ReplaceAll(string(b), "<", `\u003c`)
+}
+
+// isCompleteHTMLDocument reports whether raw is a complete HTML document (e.g. official Hana templates).
+func isCompleteHTMLDocument(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) > 512 {
+		trimmed = trimmed[:512]
+	}
+	lower := strings.ToLower(trimmed)
+	return strings.HasPrefix(lower, "<!doctype html") || strings.Contains(lower, "<html")
+}
+
+// spliceCompleteDocument injects host theme tokens, bridge scripts, and state snapshot into a complete HTML document
+// without wrapping it in extra containers or disturbing custom style profiles.
+func spliceCompleteDocument(raw, theme, sizing, extraHead string, state map[string]any) string {
+	doc := raw
+
+	// Ensure <html> carries data-card-sizing and data-theme.
+	if loc := reHTMLOpenTag.FindStringSubmatchIndex(doc); loc != nil {
+		attrs := doc[loc[2]:loc[3]]
+		attrs = reDataSizingAttr.ReplaceAllString(attrs, "")
+		attrs = reDataThemeAttr.ReplaceAllString(attrs, "")
+		attrs = strings.TrimSpace(attrs)
+		var b strings.Builder
+		b.WriteString("<html")
+		if attrs != "" {
+			b.WriteByte(' ')
+			b.WriteString(attrs)
+		}
+		if sizing != "" {
+			b.WriteString(` data-card-sizing="`)
+			b.WriteString(sizing)
+			b.WriteByte('"')
+		}
+		if theme != "" {
+			b.WriteString(` data-theme="`)
+			b.WriteString(theme)
+			b.WriteByte('"')
+		}
+		b.WriteByte('>')
+		doc = doc[:loc[0]] + b.String() + doc[loc[1]:]
+	}
+
+	// Replace existing data-card-state block when host state is non-empty.
+	stateBlock := ""
+	if len(state) > 0 {
+		stateBlock = `<script type="application/json" data-card-state>` + safeJSON(state) + `</script>`
+		if reDataCardStateTag.MatchString(doc) {
+			doc = reDataCardStateTag.ReplaceAllStringFunc(doc, func(_ string) string {
+				return stateBlock
+			})
+			stateBlock = ""
+		}
+	}
+
+	inject := extraHead
+	if stateBlock != "" {
+		inject += "\n" + stateBlock
+	}
+
+	if loc := reHeadOpenTag.FindStringIndex(doc); loc != nil {
+		doc = doc[:loc[1]] + "\n" + inject + "\n" + doc[loc[1]:]
+	} else if loc := reHTMLOpenTag.FindStringIndex(doc); loc != nil {
+		doc = doc[:loc[1]] + "\n<head>\n" + inject + "\n</head>\n" + doc[loc[1]:]
+	} else {
+		doc = inject + "\n" + doc
+	}
+	return doc
 }
 
 // BuildMCPAppShellHTML returns the self-contained HTML served as ui://showcard/card.html.
@@ -179,7 +325,7 @@ func BuildMCPAppShellHTML() string {
 <style>
 ` + HanaThemeCSS + `
 html, body { margin: 0; padding: 0; background: transparent; }
-body { padding: 4px 2px 12px 2px; }
+.sc-stage { padding: 4px 2px 12px 2px; background: transparent; }
 .sc-shell {
   position: relative;
   background: var(--bg-card);
@@ -193,7 +339,7 @@ body { padding: 4px 2px 12px 2px; }
 .sc-toolbar {
   position: absolute;
   top: 10px; right: 12px;
-  z-index: 20;
+  z-index: 40;
   display: flex; align-items: center; gap: 6px;
   opacity: 0.72;
   transition: opacity 140ms ease;
@@ -222,6 +368,7 @@ body { padding: 4px 2px 12px 2px; }
   cursor: default;
 }
 .sc-body { padding: 24px 24px 26px 24px; }
+.sc-body.sc-body--fullbleed { padding: 0; }
 .sc-empty { color: var(--text-muted); font-family: var(--font-ui); font-size: 13px; padding: 20px 24px; }
 .sc-fold-fade {
   display: none;
@@ -249,6 +396,7 @@ html[data-theme="dark"] .sc-fold-fade {
 </style>
 </head>
 <body>
+<div class="sc-stage">
 <div id="sc-shell" class="sc-shell">
   <div id="sc-toolbar" class="sc-toolbar">
     <span id="sc-detached-badge" class="sc-pill sc-pill-status" style="display:none">已拆出独立窗口</span>
@@ -257,6 +405,7 @@ html[data-theme="dark"] .sc-fold-fade {
   <div id="sc-mount" class="sc-body"><div class="sc-empty">正在加载卡片…</div></div>
   <div class="sc-fold-fade" aria-hidden="true"></div>
   <button id="sc-fold-btn" type="button" class="sc-fold-btn" aria-label="展开或收起卡片">⌄</button>
+</div>
 </div>
 <script>
 (function () {
@@ -319,7 +468,8 @@ html[data-theme="dark"] .sc-fold-fade {
     });
   }
   function updateFoldState() {
-    const hasOverflow = (mountEl.scrollHeight + 4) > FOLD_THRESHOLD;
+    const isSlides = Boolean(mountEl.querySelector('.sl-root'));
+    const hasOverflow = !isSlides && (mountEl.scrollHeight + 4) > FOLD_THRESHOLD;
     shellEl.classList.toggle('has-overflow', hasOverflow);
     shellEl.classList.toggle('is-folded', hasOverflow && !userExpanded);
     foldBtn.textContent = userExpanded ? '⌃' : '⌄';
@@ -387,11 +537,35 @@ html[data-theme="dark"] .sc-fold-fade {
       }
     };
   }
-  function extractBodyAndStyles(rawHtml) {
-    const doc = new DOMParser().parseFromString(String(rawHtml || ''), 'text/html');
+` + dataPersistBinderJS + `
+  function extractDocument(rawHtml) {
+    const str = String(rawHtml || '');
+    const isCompleteDoc = /^\s*<!doctype\s+html|<html[\s>]/i.test(str);
+    const doc = new DOMParser().parseFromString(str, 'text/html');
     const styles = Array.from(doc.querySelectorAll('style')).map((s) => s.textContent || '').join('\n');
-    const bodyHtml = doc.body ? doc.body.innerHTML : String(rawHtml || '');
-    return { styles, bodyHtml };
+    const manifestEl = doc.querySelector('script[type="application/json"][data-card-manifest]');
+    const stateEl = doc.querySelector('script[type="application/json"][data-card-state]');
+    const execScripts = [];
+    for (const sc of Array.from(doc.querySelectorAll('script'))) {
+      const t = (sc.getAttribute('type') || '').trim().toLowerCase();
+      if (t && t !== 'text/javascript' && t !== 'application/javascript') continue;
+      if (sc.src) continue;
+      execScripts.push(sc.textContent || '');
+    }
+    const bodyClone = doc.body ? doc.body.cloneNode(true) : null;
+    if (bodyClone) {
+      for (const sc of Array.from(bodyClone.querySelectorAll('script'))) {
+        sc.parentNode && sc.parentNode.removeChild(sc);
+      }
+    }
+    return {
+      isCompleteDoc,
+      styles,
+      manifestJSON: manifestEl ? (manifestEl.textContent || '') : '',
+      stateJSON: stateEl ? (stateEl.textContent || '') : '',
+      bodyHtml: bodyClone ? bodyClone.innerHTML : str,
+      execScripts
+    };
   }
   function renderCard(cardData) {
     if (!cardData) return;
@@ -402,28 +576,39 @@ html[data-theme="dark"] .sc-fold-fade {
     updateDetachedUi(Boolean(currentCard.detached));
     if (!isNewCard && !cardData._forceRerender) return;
     mountedCardId = currentCard.cardId || 'inline';
-    const { styles, bodyHtml } = extractBodyAndStyles(currentCard.html || '');
+    const parsed = extractDocument(currentCard.html || '');
+    mountEl.className = parsed.isCompleteDoc ? 'sc-body sc-body--fullbleed' : 'sc-body';
     mountEl.innerHTML = '';
-    if (styles) {
+    if (parsed.manifestJSON) {
+      const m = document.createElement('script');
+      m.type = 'application/json';
+      m.setAttribute('data-card-manifest', '');
+      m.textContent = parsed.manifestJSON;
+      mountEl.appendChild(m);
+    }
+    const hasLiveState = currentState && typeof currentState === 'object' && Object.keys(currentState).length > 0;
+    if (hasLiveState || parsed.stateJSON) {
+      const stNode = document.createElement('script');
+      stNode.type = 'application/json';
+      stNode.setAttribute('data-card-state', '');
+      stNode.textContent = hasLiveState ? JSON.stringify(currentState) : parsed.stateJSON;
+      mountEl.appendChild(stNode);
+    }
+    if (parsed.styles) {
       const styleTag = document.createElement('style');
-      styleTag.textContent = styles;
+      styleTag.textContent = parsed.styles;
       mountEl.appendChild(styleTag);
     }
     const contentWrap = document.createElement('div');
     contentWrap.className = 'sc-author-root';
-    contentWrap.innerHTML = bodyHtml;
-    const scripts = Array.from(contentWrap.querySelectorAll('script'));
-    for (const oldScript of scripts) {
-      if (oldScript.type && oldScript.type !== 'text/javascript') continue;
-      oldScript.parentNode.removeChild(oldScript);
-    }
+    contentWrap.innerHTML = parsed.bodyHtml;
     mountEl.appendChild(contentWrap);
-    for (const oldScript of scripts) {
-      if (oldScript.type && oldScript.type !== 'text/javascript') continue;
+    for (const code of parsed.execScripts) {
       const s = document.createElement('script');
-      s.textContent = oldScript.textContent || '';
+      s.textContent = code;
       mountEl.appendChild(s);
     }
+    bindDataPersist(contentWrap);
     requestAnimationFrame(updateFoldState);
   }
   async function hydrateFromDaemon() {
@@ -493,33 +678,8 @@ html[data-theme="dark"] .sc-fold-fade {
 </html>`
 }
 
-// BuildDetachedCardHTML renders a Showcard in viewport sizing mode for embedded mygo ui.WebView windows.
-// Native window chrome is drawn by mygo/ui, so this document renders pure warm-paper card content + SSE live sync.
-func BuildDetachedCardHTML(card CardSnapshot, apiBase string) string {
-	theme := card.Theme
-	if theme != "dark" {
-		theme = "light"
-	}
-	meta := map[string]any{
-		"cardId":        card.ID,
-		"title":         card.Title,
-		"state":         nonNilMap(card.State),
-		"stateRevision": card.StateRevision,
-		"pinned":        card.Pinned,
-	}
-	return `<!DOCTYPE html>
-<html lang="zh-CN" data-card-sizing="viewport" data-theme="` + theme + `">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>` + html.EscapeString(card.Title) + `</title>
-<style>
-` + HanaThemeCSS + `
-html, body { margin: 0; padding: 0; height: 100%; background: var(--bg-card); color: var(--text); }
-body { display: flex; flex-direction: column; overflow: auto; }
-.sc-viewport-body { flex: 1; min-height: 0; padding: 22px 24px 28px 24px; max-width: 780px; width: 100%; margin: 0 auto; }
-</style>
-<script>
+func detachedBridgeScript(meta map[string]any, apiBase string) string {
+	return `<script>
 (function () {
   const META = ` + safeJSON(meta) + `;
   const API = ` + safeJSON(apiBase) + `;
@@ -557,7 +717,12 @@ body { display: flex; flex-direction: column; overflow: auto; }
       return { ok: true, result: { environment: 'host', capabilities: { state: 'available', invoke: 'requires_host', emit: 'requires_host' } } };
     }
   };
-
+` + dataPersistBinderJS + `
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => bindDataPersist(document));
+  } else {
+    bindDataPersist(document);
+  }
   if (API && typeof EventSource !== 'undefined') {
     const es = new EventSource(API + '/api/cards/' + encodeURIComponent(META.cardId) + '/events');
     es.addEventListener('state', (ev) => {
@@ -570,35 +735,14 @@ body { display: flex; flex-direction: column; overflow: auto; }
     });
   }
 })();
-</script>
-</head>
-<body>
-  <div class="sc-viewport-body">` + card.HTML + `</div>
-</body>
-</html>`
+</script>`
 }
 
-// BuildRecipePreviewHTML renders a sandboxed interactive preview for the Recipe Store (memory-only state).
-func BuildRecipePreviewHTML(title, templateHTML string, sampleState map[string]any, dark bool) string {
-	theme := "light"
-	if dark {
-		theme = "dark"
-	}
-	return `<!DOCTYPE html>
-<html lang="zh-CN" data-card-sizing="viewport" data-theme="` + theme + `">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>` + html.EscapeString(title) + `</title>
-<style>
-` + HanaThemeCSS + `
-html, body { margin: 0; padding: 0; height: 100%; background: var(--bg-card); color: var(--text); }
-body { overflow: auto; }
-.sc-preview-body { padding: 20px 22px 24px 22px; max-width: 720px; margin: 0 auto; }
-</style>
-<script>
+func previewBridgeScript(sampleState map[string]any) string {
+	return `<script>
 (function () {
   let state = ` + safeJSON(nonNilMap(sampleState)) + `;
+  const listeners = new Set();
   window.card = {
     state: {
       async get(key) {
@@ -608,35 +752,27 @@ body { overflow: auto; }
       async set(k, v) {
         if (k && typeof k === 'object' && !Array.isArray(k)) state = Object.assign({}, k);
         else state = Object.assign({}, state, { [String(k)]: v });
+        for (const fn of listeners) { try { fn(state); } catch (_) {} }
         return { ok: true, result: { state: Object.assign({}, state) } };
-      }
+      },
+      onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
     },
     async invoke() { return { ok: false, code: 'CARD_HOST_TOOL_UNAVAILABLE', error: 'Preview sandbox', result: {} }; },
     async emit() { return { ok: false, code: 'CARD_HOST_CAPABILITY_NOT_SUPPORTED', error: 'Preview sandbox', result: {} }; },
     async capabilities() { return { ok: true, result: { environment: 'standalone', capabilities: { state: 'local_fallback', invoke: 'requires_host', emit: 'requires_host' } } }; }
   };
+` + dataPersistBinderJS + `
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => bindDataPersist(document));
+  } else {
+    bindDataPersist(document);
+  }
 })();
-</script>
-</head>
-<body>
-  <div class="sc-preview-body">` + templateHTML + `</div>
-</body>
-</html>`
+</script>`
 }
 
-// BuildStandaloneExportHTML produces a Showcard 1.0 §6.4 self-contained HTML document
-// with burned state snapshot, burned theme variables, and L0 standard fallback shim.
-func BuildStandaloneExportHTML(card CardSnapshot) string {
-	return `<!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>` + html.EscapeString(card.Title) + `</title>
-<script type="application/json" data-card-state>
-` + safeJSON(nonNilMap(card.State)) + `
-</script>
-<script>
+func standaloneL0Script() string {
+	return `<script>
 if (!window.card) {
   (function () {
     const key = 'showcard:l0:' + (location.pathname || 'local');
@@ -670,9 +806,104 @@ if (!window.card) {
         return { ok: false, code: 'CARD_HOST_TOOL_UNAVAILABLE', error: 'Standalone mode', result: {} };
       }
     };
+` + dataPersistBinderJS + `
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', () => bindDataPersist(document));
+    } else {
+      bindDataPersist(document);
+    }
   })();
 }
+</script>`
+}
+
+// BuildDetachedCardHTML renders a Showcard in viewport sizing mode for embedded mygo ui.WebView windows.
+// Native window chrome is drawn by mygo/ui, so this document renders pure warm-paper card content + SSE live sync.
+func BuildDetachedCardHTML(card CardSnapshot, apiBase string) string {
+	theme := card.Theme
+	if theme != "dark" {
+		theme = "light"
+	}
+	meta := map[string]any{
+		"cardId":        card.ID,
+		"title":         card.Title,
+		"state":         nonNilMap(card.State),
+		"stateRevision": card.StateRevision,
+		"pinned":        card.Pinned,
+	}
+	bridge := detachedBridgeScript(meta, apiBase)
+	if isCompleteHTMLDocument(card.HTML) {
+		extraHead := "<style>\n" + HanaThemeVarsCSS + "\n</style>\n" + bridge
+		return spliceCompleteDocument(card.HTML, theme, "viewport", extraHead, card.State)
+	}
+	return `<!DOCTYPE html>
+<html lang="zh-CN" data-card-sizing="viewport" data-theme="` + theme + `">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>` + html.EscapeString(card.Title) + `</title>
+<style>
+` + HanaThemeCSS + `
+html, body { margin: 0; padding: 0; height: 100%; background: var(--bg-card); color: var(--text); }
+body { display: flex; flex-direction: column; overflow: auto; }
+.sc-viewport-body { flex: 1; min-height: 0; padding: 22px 24px 28px 24px; max-width: 780px; width: 100%; margin: 0 auto; }
+</style>
+` + bridge + `
+</head>
+<body>
+  <div class="sc-viewport-body">` + card.HTML + `</div>
+</body>
+</html>`
+}
+
+// BuildRecipePreviewHTML renders a sandboxed interactive preview for the Recipe Store (memory-only state).
+func BuildRecipePreviewHTML(title, templateHTML string, sampleState map[string]any, dark bool) string {
+	theme := "light"
+	if dark {
+		theme = "dark"
+	}
+	bridge := previewBridgeScript(sampleState)
+	if isCompleteHTMLDocument(templateHTML) {
+		extraHead := "<style>\n" + HanaThemeVarsCSS + "\n</style>\n" + bridge
+		return spliceCompleteDocument(templateHTML, theme, "viewport", extraHead, sampleState)
+	}
+	return `<!DOCTYPE html>
+<html lang="zh-CN" data-card-sizing="viewport" data-theme="` + theme + `">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>` + html.EscapeString(title) + `</title>
+<style>
+` + HanaThemeCSS + `
+html, body { margin: 0; padding: 0; height: 100%; background: var(--bg-card); color: var(--text); }
+body { overflow: auto; }
+.sc-preview-body { padding: 20px 22px 24px 22px; max-width: 720px; margin: 0 auto; }
+</style>
+` + bridge + `
+</head>
+<body>
+  <div class="sc-preview-body">` + templateHTML + `</div>
+</body>
+</html>`
+}
+
+// BuildStandaloneExportHTML produces a Showcard 1.0 §6.4 self-contained HTML document
+// with burned state snapshot, burned theme variables, and L0 standard fallback shim.
+func BuildStandaloneExportHTML(card CardSnapshot) string {
+	if isCompleteHTMLDocument(card.HTML) {
+		extraHead := "<style>\n" + HanaThemeVarsCSS + "\n</style>\n" + standaloneL0Script()
+		return spliceCompleteDocument(card.HTML, "light", "content", extraHead, card.State)
+	}
+	return `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>` + html.EscapeString(card.Title) + `</title>
+<script type="application/json" data-card-state>
+` + safeJSON(nonNilMap(card.State)) + `
 </script>
+` + standaloneL0Script() + `
 <style>
 ` + HanaThemeCSS + `
 html, body { margin: 0; padding: 24px; background: var(--bg); color: var(--text); }
