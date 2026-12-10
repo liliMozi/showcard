@@ -394,6 +394,27 @@ func (s *Store) SetDetached(cardID string, detached bool) error {
 	return nil
 }
 
+// SetPinned marks or unmarks a card entity as kept/favorited in place (Showcard 2.0 Keep semantics).
+func (s *Store) SetPinned(cardID string, pinned bool) (Card, error) {
+	s.mu.Lock()
+	c := s.cards[cardID]
+	if c == nil {
+		s.mu.Unlock()
+		return Card{}, ErrNotFound
+	}
+	c.Pinned = pinned
+	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	err := s.persistLocked()
+	s.broadcastStateLocked(c)
+	cp := cloneCard(c)
+	s.mu.Unlock()
+	if err != nil {
+		return Card{}, err
+	}
+	s.emitChange()
+	return cp, nil
+}
+
 // PinFork forks the card's current state into an independent resident entity (Showcard 1.0 §3.2).
 func (s *Store) PinFork(cardID string) (Card, error) {
 	s.mu.Lock()

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Showcard</title>
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var choice = q.get("theme") || "auto";
+      var dark = matchMedia("(prefers-color-scheme: dark)");
+      var apply = function () {
+        var c = document.documentElement.getAttribute("data-theme-choice") || choice;
+        var t = c === "midnight" ? "midnight" : c === "warm-paper" ? "warm-paper" : (dark.matches ? "midnight" : "warm-paper");
+        document.documentElement.setAttribute("data-theme", t);
+      };
+      document.documentElement.setAttribute("data-theme-choice", choice);
+      apply();
+      dark.addEventListener("change", apply);
+    })();
+  </script>
+  <style>
+    html, body { background: #F4F0EA; }
+    html[data-theme="midnight"], html[data-theme="midnight"] body { background: #33383C; }
+  </style>
+  <link rel="stylesheet" href="/ui/app.css" />
+</head>
+<body>
+  <div class="app-shell app-shell--detached">
+    <header class="detached-titlebar">
+      <button class="chrome-btn" id="btn-close" type="button" title="关闭" aria-label="关闭"></button>
+      <div class="detached-title" id="detached-title">Showcard</div>
+      <div class="detached-actions">
+        <button class="chrome-btn" id="btn-dock-back" type="button" title="回到桌面" aria-label="回到桌面"></button>
+        <button class="chrome-btn" id="btn-pin-top" type="button" title="置顶窗口" aria-label="置顶窗口" aria-pressed="false"></button>
+        <button class="chrome-btn" id="btn-keep" type="button" title="收藏此卡" aria-label="收藏此卡" aria-pressed="false"></button>
+        <button class="chrome-btn" id="btn-screenshot" type="button" title="存为图片" aria-label="存为图片"></button>
+        <button class="chrome-btn" id="btn-export" type="button" title="导出卡片" aria-label="导出卡片"></button>
+        <button class="chrome-btn" id="btn-minimize" type="button" title="最小化" aria-label="最小化"></button>
+        <button class="chrome-btn" id="btn-fullscreen" type="button" title="切换全屏" aria-label="切换全屏" aria-pressed="false"></button>
+      </div>
+    </header>
+    <main class="detached-body-wrap">
+      <div class="detached-body" id="detached-body"></div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/ui/detached.js"></script>
+</body>
+</html>

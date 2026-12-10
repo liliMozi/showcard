@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Showcard · 商店</title>
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var choice = q.get("theme") || "auto";
+      var dark = matchMedia("(prefers-color-scheme: dark)");
+      var apply = function () {
+        var c = document.documentElement.getAttribute("data-theme-choice") || choice;
+        var t = c === "midnight" ? "midnight" : c === "warm-paper" ? "warm-paper" : (dark.matches ? "midnight" : "warm-paper");
+        document.documentElement.setAttribute("data-theme", t);
+      };
+      document.documentElement.setAttribute("data-theme-choice", choice);
+      apply();
+      dark.addEventListener("change", apply);
+    })();
+  </script>
+  <style>
+    html, body { background: #F8F4ED; }
+    html[data-theme="midnight"], html[data-theme="midnight"] body { background: #383E43; }
+  </style>
+  <link rel="stylesheet" href="/ui/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="titlebar titlebar--store">
+      <div class="store-tabs" role="tablist" id="store-tabs">
+        <button class="store-tab" role="tab" data-tab="recipes" aria-selected="true" type="button">配方</button>
+        <button class="store-tab" role="tab" data-tab="connect" aria-selected="false" type="button">接入与外观</button>
+      </div>
+    </header>
+    <main class="sheet-wrap">
+      <div class="sheet">
+        <div class="sheet-scroll" id="store-root"></div>
+      </div>
+    </main>
+  </div>
+  <div id="preview-slot"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/ui/store.js"></script>
+</body>
+</html>

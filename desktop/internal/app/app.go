@@ -2,27 +2,30 @@ package app
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
+	"showcard-desktop/internal/core/board"
 	"showcard-desktop/internal/core/card"
 	"showcard-desktop/internal/core/hosts"
 	"showcard-desktop/internal/core/recipe"
 	"showcard-desktop/internal/core/server"
 	"showcard-desktop/internal/core/settings"
-	"showcard-desktop/internal/panel"
+	"showcard-desktop/internal/webui"
 )
 
-// App wires the pure-Go core stores, local HTTP daemon, tray, main native panel, and detached card windows.
+// App wires the pure-Go core stores, local HTTP daemon, tray, main WebView Chalkboard,
+// independent Store window, and frameless detached card windows.
 type App struct {
 	dataDir  string
 	exePath  string
 	cards    *card.Store
+	board    *board.Store
 	recipes  *recipe.Store
 	settings *settings.Store
 	srv      *server.Server
@@ -30,14 +33,18 @@ type App struct {
 	tray     *mygo.Tray
 
 	mu       sync.Mutex
-	mainWin  *mygo.Window
-	mainPane *panel.Panel
+	boardWin *mygo.Window
+	storeWin *mygo.Window
 	quitting bool
 }
 
 // Start initializes core stores, local HTTP server, tray, and Evergarden-style window lifecycle.
 func Start(dataDir, exePath string) (*App, error) {
 	cards, err := card.Open(filepath.Join(dataDir, "cards.json"))
+	if err != nil {
+		return nil, err
+	}
+	brd, err := board.Open(filepath.Join(dataDir, "board.json"))
 	if err != nil {
 		return nil, err
 	}
@@ -56,66 +63,86 @@ func Start(dataDir, exePath string) (*App, error) {
 		dataDir:  dataDir,
 		exePath:  exePath,
 		cards:    cards,
+		board:    brd,
 		recipes:  recipes,
 		settings: sets,
 	}
 
 	srv, err := server.Start(server.Options{
-		DataDir:    dataDir,
-		Mode:       "gui",
-		Cards:      cards,
-		Recipes:    recipes,
-		Settings:   sets,
-		HostsEnv:   hostsEnv,
-		OnShutdown: func() { mygo.RunOnMain(func() { mygo.App.Quit() }) },
+		DataDir:      dataDir,
+		Mode:         "gui",
+		Cards:        cards,
+		Board:        brd,
+		Recipes:      recipes,
+		Settings:     sets,
+		HostsEnv:     hostsEnv,
+		UIFS:         webui.FS,
+		OnShutdown:   func() { mygo.RunOnMain(func() { mygo.App.Quit() }) },
+		OnOpenStore:  func(tab string) { mygo.RunOnMain(func() { a.OpenStore(tab) }) },
+		OnFocusBoard: func() { mygo.RunOnMain(func() { a.OpenBoard() }) },
+		OnWindowAction: func(cardID, action string, payload map[string]any) (map[string]any, error) {
+			return a.cardWins.HandleAction(cardID, action, payload)
+		},
+		OnCopyText: func(text string) error {
+			mygo.RunOnMain(func() { mygo.Clipboard.WriteText(text) })
+			return nil
+		},
+		SystemDark: func() bool { return mygo.Theme.IsDark() },
 	})
 	if err != nil {
 		return nil, err
 	}
 	a.srv = srv
-	a.cardWins = newCardWindowManager(cards, sets, srv, a.exportCardWithDialog)
+	a.cardWins = newCardWindowManager(a, cards, sets, srv)
 
-	// Wire core store events back to main panel & detached window manager.
-	cards.OnChange(func() {
-		a.mu.Lock()
-		p := a.mainPane
-		a.mu.Unlock()
-		if p != nil {
-			p.Refresh()
-		}
+	// Push live SSE refreshes to all open WebView windows whenever state changes.
+	cards.OnChange(func() { srv.NotifyBoardChange() })
+	brd.OnChange(func() { srv.NotifyBoardChange() })
+	recipes.OnChange(func() { srv.NotifyBoardChange() })
+	sets.OnChange(func(updated settings.Settings) {
+		srv.NotifyBoardChange()
+		bgHex := shellBackgroundHex(updated.Theme, mygo.Theme.IsDark())
+		mygo.RunOnMain(func() {
+			a.mu.Lock()
+			bw := a.boardWin
+			sw := a.storeWin
+			a.mu.Unlock()
+			if bw != nil {
+				_ = bw.SetBackgroundColor(bgHex)
+			}
+			if sw != nil {
+				_ = sw.SetBackgroundColor(bgHex)
+			}
+		})
 	})
-	recipes.OnChange(func() {
-		a.mu.Lock()
-		p := a.mainPane
-		a.mu.Unlock()
-		if p != nil {
-			p.Refresh()
-		}
-	})
+
 	cards.OnDetachRequested(func(cardID string) {
 		if a.settings.Get().AutoOpenOnDetach {
 			mygo.RunOnMain(func() { a.cardWins.Open(cardID) })
 		}
 	})
 
-	// Evergarden tray-resident lifecycle: keep running when all windows close.
+	// Evergarden tray-resident lifecycle: keep running quietly when all windows close.
 	mygo.App.OnWindowAllClosed(func() {})
-	mygo.App.OnActivate(func(_ bool) { a.OpenPanel(panel.TabCards) })
+	mygo.App.OnActivate(func(_ bool) { a.OpenBoard() })
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.mu.Lock()
 		a.quitting = true
+		sw := a.storeWin
+		a.storeWin = nil
 		a.mu.Unlock()
+		if sw != nil {
+			sw.Destroy()
+		}
 		a.cardWins.CloseAll()
 		_ = a.srv.Close()
 	})
 
-	// Build native system tray menu.
+	// Minimal native system tray menu.
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "打开卡片台", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenPanel(panel.TabCards) }},
-		{Label: "配方商店", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenPanel(panel.TabStore) }},
-		{Label: "连接 Coding Agent", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenPanel(panel.TabAgents) }},
-		mygo.Separator(),
-		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenSettings() }},
+		{Label: "打开桌面", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenBoard() }},
+		{Label: "配方商店", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenStore("recipes") }},
+		{Label: "接入与外观…", Click: func(*mygo.MenuItem, *mygo.Window) { a.OpenStore("connect") }},
 		mygo.Separator(),
 		{Label: "退出 Showcard", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})
@@ -132,7 +159,7 @@ func Start(dataDir, exePath string) (*App, error) {
 	}
 	a.tray = tray
 
-	// Restore pinned cards if enabled, then open main panel.
+	// Restore kept/pinned cards if enabled, then open main Chalkboard window.
 	if sets.Get().RestorePinnedOnLaunch {
 		for _, c := range cards.List() {
 			if c.Pinned {
@@ -140,114 +167,96 @@ func Start(dataDir, exePath string) (*App, error) {
 			}
 		}
 	}
-	a.OpenPanel(panel.TabCards)
+	a.OpenBoard()
 	return a, nil
 }
 
-// OpenPanel opens or focuses the Evergarden-style native mygo/ui main panel.
-func (a *App) OpenPanel(tab string) {
+// OpenBoard opens or focuses the pure-WebView Chalkboard main window.
+func (a *App) OpenBoard() {
 	a.mu.Lock()
-	win := a.mainWin
-	p := a.mainPane
+	win := a.boardWin
 	a.mu.Unlock()
 
-	if win != nil && p != nil {
+	if win != nil {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
 		win.Restore()
 		win.Show()
 		win.Focus()
-		if tab != "" {
-			p.OpenTab(tab)
-		}
 		return
 	}
 
 	mygo.App.SetActivationPolicy(mygo.ActivationPolicyRegular)
-	home, _ := os.UserHomeDir()
 	st := a.settings.Get()
-	bgHex := panel.ShellBackgroundHex(st.Theme, mygo.Theme.IsDark())
+	bgHex := shellBackgroundHex(st.Theme, mygo.Theme.IsDark())
 
-	var createdWin *mygo.Window
-	newPane := panel.New(panel.Backend{
-		Cards:      a.cards,
-		Recipes:    a.recipes,
-		Settings:   a.settings,
-		HostsEnv:   hosts.Env{HomeDir: home, DataDir: a.dataDir, ExePath: a.exePath},
-		DaemonPort: a.srv.Port,
-		ViewURL:    a.srv.ViewURL,
-		PreviewURL: a.srv.RecipePreviewURL,
-		OpenDetach: func(cardID string) {
-			_, _ = a.cards.Detach(cardID)
-		},
-		ExportCard: a.exportCardWithDialog,
-		CopyText: func(text string) error {
-			mygo.Clipboard.WriteText(text)
-			return nil
-		},
-		NewWebView: func(targetURL, bg string) (ui.NativeWebView, func(), error) {
-			if createdWin == nil {
-				return nil, nil, fmt.Errorf("panel window not ready")
-			}
-			wv, err := createdWin.NewWebView(mygo.WebViewOptions{
-				URL:             targetURL,
-				BackgroundColor: bg,
-			})
-			if err != nil {
-				return nil, nil, err
-			}
-			return wv, func() { wv.Destroy() }, nil
-		},
-		SystemDark: func() bool { return mygo.Theme.IsDark() },
-		OnTheme: func(updated settings.Settings) {
-			if createdWin != nil {
-				_ = createdWin.SetBackgroundColor(panel.ShellBackgroundHex(updated.Theme, mygo.Theme.IsDark()))
-			}
-		},
-	}, tab)
-
-	createdWin = mygo.NewWindow(mygo.WindowOptions{
+	createdWin := mygo.NewWindow(mygo.WindowOptions{
 		Title:                "Showcard",
-		Width:                980,
-		Height:               660,
-		MinWidth:             740,
-		MinHeight:            520,
+		URL:                  a.uiPageURL("/ui/board.html", nil),
+		Width:                1000,
+		Height:               680,
+		MinWidth:             680,
+		MinHeight:            460,
 		BackgroundColor:      bgHex,
-		StateKey:             "main-panel",
+		StateKey:             "main-chalkboard",
 		TitleBarStyle:        mygo.TitleBarHidden,
 		HideWindowButtons:    runtime.GOOS == "windows",
 		TrafficLightPosition: &mygo.Point{X: 16, Y: 14},
-		Content:              ui.View(newPane.View),
 	})
 
 	a.mu.Lock()
-	a.mainWin = createdWin
-	a.mainPane = newPane
+	a.boardWin = createdWin
 	a.mu.Unlock()
 
 	createdWin.OnClosed(func() {
-		newPane.ClosePreview()
 		a.mu.Lock()
-		if a.mainWin == createdWin {
-			a.mainWin = nil
-			a.mainPane = nil
+		if a.boardWin == createdWin {
+			a.boardWin = nil
 		}
 		quitting := a.quitting
+		hasStore := a.storeWin != nil
 		a.mu.Unlock()
-		if !quitting {
-			// Evergarden lifecycle: hide Dock icon when main panel closes, stay quiet in menu bar.
+		if !quitting && !hasStore {
 			mygo.App.SetActivationPolicy(mygo.ActivationPolicyAccessory)
 		}
 	})
 }
 
-// OpenSettings opens the main panel and shows the settings overlay.
-func (a *App) OpenSettings() {
-	a.OpenPanel(panel.TabCards)
-	a.mu.Lock()
-	p := a.mainPane
-	a.mu.Unlock()
-	if p != nil {
-		p.OpenSettings()
+func (a *App) uiPageURL(path string, extra url.Values) string {
+	q := url.Values{}
+	q.Set("theme", a.settings.Get().Theme)
+	for k, vals := range extra {
+		for _, v := range vals {
+			q.Add(k, v)
+		}
+	}
+	return a.srv.UIURL(path) + "?" + q.Encode()
+}
+
+func shellBackgroundHex(themeChoice string, systemDark bool) string {
+	switch themeChoice {
+	case settings.ThemeMidnight:
+		return "#383E43"
+	case settings.ThemeWarmPaper:
+		return "#F8F4ED"
+	default:
+		if systemDark {
+			return "#383E43"
+		}
+		return "#F8F4ED"
+	}
+}
+
+func detachedShellBackgroundHex(themeChoice string, systemDark bool) string {
+	switch themeChoice {
+	case settings.ThemeMidnight:
+		return "#33383C"
+	case settings.ThemeWarmPaper:
+		return "#F4F0EA"
+	default:
+		if systemDark {
+			return "#33383C"
+		}
+		return "#F4F0EA"
 	}
 }
 

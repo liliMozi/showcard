@@ -1,0 +1,92 @@
+/* Hana Warm Paper & Midnight design tokens + continuous squircle & spring motion */
+@import "./continuous-corners.css";
+
+:root,
+html[data-theme="warm-paper"] {
+  --bg: #F8F4ED;
+  --bg-card: #FCFAF5;
+  --sidebar-bg: #F4F0EA;
+  --shell-bg: #F4F0EA;
+  --text: #3B3D3F;
+  --text-light: rgba(59, 61, 63, 0.78);
+  --text-muted: #6B6F73;
+  --border: rgba(122, 96, 88, 0.18);
+  --border-subtle: rgba(122, 96, 88, 0.11);
+  --shadow: rgba(59, 61, 63, 0.08);
+  --accent: #537D96;
+  --accent-hover: #456A80;
+  --accent-light: rgba(83, 125, 150, 0.10);
+  --accent-rgb: 83, 125, 150;
+  --overlay-subtle: rgba(59, 61, 63, 0.05);
+  --overlay-light: rgba(59, 61, 63, 0.08);
+  --overlay-medium: rgba(59, 61, 63, 0.12);
+  --green: #3F7D58;
+  --danger: #8B3A3A;
+  --danger-hover-bg: rgba(139, 58, 58, 0.10);
+
+  --radius-xs: 3px;
+  --radius-sm: 5px;
+  --radius-input: 6px;
+  --radius-card: 8px;
+  --radius-lg: 12px;
+  --sheet-radius: 10px;
+  --detached-body-radius: 9px;
+  --window-radius: 16px;
+
+  --drop-xs: drop-shadow(0 1px 2px rgba(59, 61, 63, 0.06));
+  --drop-sm: drop-shadow(0 2px 6px rgba(59, 61, 63, 0.07));
+  --drop-md: drop-shadow(0 4px 12px rgba(59, 61, 63, 0.10));
+  --drop-lg: drop-shadow(0 8px 20px rgba(59, 61, 63, 0.13));
+
+  --duration-instant: 0.1s;
+  --duration-fast: 0.15s;
+  --duration-ios-spring: 0.45s;
+  --duration-stack-spring: 0.56s;
+  --duration-stack-stagger: 0.035s;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-ios-spring: linear(0, 0.014, 0.051, 0.104, 0.167, 0.237, 0.31, 0.383, 0.454, 0.522, 0.585, 0.644, 0.698, 0.746, 0.789, 0.827, 0.86, 0.888, 0.913, 0.933, 0.951, 0.965, 0.976, 0.986, 0.993, 0.999, 1.003, 1.006, 1.009, 1.01, 1.011, 1.011, 1.011, 1.011, 1.01, 1.009, 1.009, 1.008, 1.007, 1.006, 1.006, 1.005, 1.004, 1.004, 1.003, 1.002, 1.002, 1.002, 1);
+  --ease-stack-spring: linear(0, 0.012, 0.044, 0.091, 0.15, 0.217, 0.289, 0.364, 0.438, 0.51, 0.579, 0.644, 0.703, 0.757, 0.806, 0.849, 0.887, 0.919, 0.946, 0.969, 0.987, 1.002, 1.013, 1.022, 1.028, 1.032, 1.035, 1.035, 1.035, 1.033, 1.031, 1.028, 1.025, 1.022, 1.019, 1.016, 1.013, 1.011, 1.009, 1.007, 1.005, 1.004, 1.003, 1.002, 1.001, 1.001, 1, 1, 1);
+
+  --font-serif: "Young Serif", "EB Garamond", "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  color-scheme: light;
+}
+
+html[data-theme="midnight"] {
+  --bg: #383E43;
+  --bg-card: #41484E;
+  --sidebar-bg: #31363A;
+  --shell-bg: #33383C;
+  --text: #EBEEF0;
+  --text-light: rgba(235, 238, 240, 0.82);
+  --text-muted: #C5CACE;
+  --border: rgba(225, 234, 240, 0.16);
+  --border-subtle: rgba(225, 234, 240, 0.10);
+  --shadow: rgba(0, 0, 0, 0.28);
+  --accent: #93BCD8;
+  --accent-hover: #A6C8DF;
+  --accent-light: rgba(147, 188, 216, 0.14);
+  --accent-rgb: 147, 188, 216;
+  --overlay-subtle: rgba(235, 238, 240, 0.07);
+  --overlay-light: rgba(235, 238, 240, 0.11);
+  --overlay-medium: rgba(235, 238, 240, 0.16);
+  --green: #4F946B;
+  --danger: #E0938E;
+  --danger-hover-bg: rgba(224, 147, 142, 0.14);
+
+  --drop-xs: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22));
+  --drop-sm: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.26));
+  --drop-md: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.34));
+  --drop-lg: drop-shadow(0 10px 26px rgba(0, 0, 0, 0.44));
+
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

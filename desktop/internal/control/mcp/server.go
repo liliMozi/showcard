@@ -301,6 +301,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 		}
 		cardObj, _ := data["card"].(map[string]any)
 		viewURL, _ := data["viewUrl"].(string)
+		vizPath, _ := data["visualizePath"].(string)
 		sc := map[string]any{
 			"cardId":           cardObj["cardId"],
 			"title":            cardObj["title"],
@@ -311,10 +312,15 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"detached":         cardObj["detached"],
 			"viewUrl":          viewURL,
 		}
+		textMsg := fmt.Sprintf("Showcard %q minted (%v). Detached view: %s", cardObj["title"], cardObj["cardId"], viewURL)
+		if vizPath != "" {
+			sc["visualizePath"] = vizPath
+			textMsg += fmt.Sprintf("\nInline visualize HTML fragment: %s (for ChatGPT Work / Codex visualize inline rendering, copy into your thread writable dir if needed and emit the standalone visualize reference line).", vizPath)
+		}
 		return map[string]any{
 			"content": []map[string]any{{
 				"type": "text",
-				"text": fmt.Sprintf("Showcard %q minted (%v). Detached view: %s", cardObj["title"], cardObj["cardId"], viewURL),
+				"text": textMsg,
 			}},
 			"structuredContent": sc,
 			"_meta":             showCardMeta(),
@@ -338,6 +344,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 		}
 		cardObj, _ := data["card"].(map[string]any)
 		viewURL, _ := data["viewUrl"].(string)
+		vizPath, _ := data["visualizePath"].(string)
 		sc := map[string]any{
 			"cardId":           cardObj["cardId"],
 			"title":            cardObj["title"],
@@ -348,8 +355,13 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"detached":         cardObj["detached"],
 			"viewUrl":          viewURL,
 		}
+		textMsg := fmt.Sprintf("Updated Showcard %v (rev %v).", cardObj["cardId"], cardObj["stateRevision"])
+		if vizPath != "" {
+			sc["visualizePath"] = vizPath
+			textMsg += fmt.Sprintf("\nInline visualize HTML fragment: %s", vizPath)
+		}
 		return map[string]any{
-			"content":           []map[string]any{{"type": "text", "text": fmt.Sprintf("Updated Showcard %v (rev %v).", cardObj["cardId"], cardObj["stateRevision"])}},
+			"content":           []map[string]any{{"type": "text", "text": textMsg}},
 			"structuredContent": sc,
 			"_meta":             showCardMeta(),
 		}, 0, nil

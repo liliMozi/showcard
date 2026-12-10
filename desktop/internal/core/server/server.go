@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"showcard-desktop/internal/core/board"
 	"showcard-desktop/internal/core/card"
 	"showcard-desktop/internal/core/hosts"
 	"showcard-desktop/internal/core/recipe"
@@ -34,26 +36,34 @@ type DaemonInfo struct {
 
 // Options configures the local Showcard companion HTTP server.
 type Options struct {
-	DataDir    string
-	Port       int
-	Mode       string // "gui" or "headless"
-	Cards      *card.Store
-	Recipes    *recipe.Store
-	Settings   *settings.Store
-	HostsEnv   hosts.Env
-	OnShutdown func()
+	DataDir        string
+	Port           int
+	Mode           string // "gui" or "headless"
+	Cards          *card.Store
+	Board          *board.Store
+	Recipes        *recipe.Store
+	Settings       *settings.Store
+	HostsEnv       hosts.Env
+	UIFS           fs.FS
+	OnShutdown     func()
+	OnOpenStore    func(tab string)
+	OnFocusBoard   func()
+	OnWindowAction func(cardID, action string, payload map[string]any) (map[string]any, error)
+	OnCopyText     func(text string) error
+	SystemDark     func() bool
 }
 
-// Server serves the local loopback API, SSE state sync, ticketed Showcard HTML, and Recipe Store previews.
+// Server serves the local loopback API, SSE state sync, ticketed Showcard HTML, embedded WebView UI, and Recipe Store previews.
 type Server struct {
-	opts     Options
-	token    string
-	ln       net.Listener
-	httpSrv  *http.Server
-	port     int
-	infoPath string
-	mu       sync.Mutex
-	closed   bool
+	opts      Options
+	token     string
+	ln        net.Listener
+	httpSrv   *http.Server
+	port      int
+	infoPath  string
+	mu        sync.Mutex
+	closed    bool
+	boardSubs map[chan struct{}]struct{}
 }
 
 // Start binds to 127.0.0.1 and begins serving.
@@ -64,6 +74,13 @@ func Start(opts Options) (*Server, error) {
 	if err := os.MkdirAll(opts.DataDir, 0o755); err != nil {
 		return nil, err
 	}
+	if opts.Board == nil {
+		b, err := board.Open(filepath.Join(opts.DataDir, "board.json"))
+		if err != nil {
+			return nil, err
+		}
+		opts.Board = b
+	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", opts.Port))
 	if err != nil {
 		return nil, err
@@ -73,11 +90,12 @@ func Start(opts Options) (*Server, error) {
 	_, _ = rand.Read(tokBytes[:])
 
 	s := &Server{
-		opts:     opts,
-		token:    hex.EncodeToString(tokBytes[:]),
-		ln:       ln,
-		port:     addr.Port,
-		infoPath: filepath.Join(opts.DataDir, "daemon.json"),
+		opts:      opts,
+		token:     hex.EncodeToString(tokBytes[:]),
+		ln:        ln,
+		port:      addr.Port,
+		infoPath:  filepath.Join(opts.DataDir, "daemon.json"),
+		boardSubs: map[chan struct{}]struct{}{},
 	}
 	s.httpSrv = &http.Server{
 		Handler:           s.routes(),
@@ -106,6 +124,29 @@ func (s *Server) Port() int { return s.port }
 
 // BaseURL returns http://127.0.0.1:<port>.
 func (s *Server) BaseURL() string { return fmt.Sprintf("http://127.0.0.1:%d", s.port) }
+
+// Token returns the per-launch UI auth token.
+func (s *Server) Token() string { return s.token }
+
+// UIURL returns the full loopback URL for a trusted UI path (e.g. "/ui/board.html").
+func (s *Server) UIURL(path string) string {
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return s.BaseURL() + path
+}
+
+// NotifyBoardChange wakes all SSE /api/board/events subscribers.
+func (s *Server) NotifyBoardChange() {
+	s.mu.Lock()
+	for ch := range s.boardSubs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	s.mu.Unlock()
+}
 
 // ViewURL returns the Showcard 1.0 §1.1 ticketed URL for a card instance.
 func (s *Server) ViewURL(c card.Card) string {
@@ -146,12 +187,18 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/shutdown", s.handleShutdown)
+	mux.HandleFunc("/api/board", s.handleBoard)
+	mux.HandleFunc("/api/board/", s.handleBoardSub)
 	mux.HandleFunc("/api/cards", s.handleCards)
 	mux.HandleFunc("/api/cards/", s.handleCardByID)
 	mux.HandleFunc("/api/recipes", s.handleRecipes)
 	mux.HandleFunc("/api/recipes/", s.handleRecipeByID)
 	mux.HandleFunc("/api/hosts", s.handleHosts)
+	mux.HandleFunc("/api/hosts/", s.handleHostByID)
 	mux.HandleFunc("/api/settings", s.handleSettings)
+	mux.HandleFunc("/api/ui/", s.handleUIAction)
+	mux.HandleFunc("/api/windows/", s.handleWindowAction)
+	mux.HandleFunc("/ui/", s.handleUIAssets)
 	mux.HandleFunc("/cards/", s.handleCardView)
 	mux.HandleFunc("/recipes/", s.handleRecipePreview)
 	return mux
@@ -250,7 +297,14 @@ func (s *Server) handleCards(w http.ResponseWriter, r *http.Request) {
 			writeCardErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "card": c, "viewUrl": s.ViewURL(c)})
+		vizPath := s.writeVisualizePreview(c)
+		s.NotifyBoardChange()
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"ok":            true,
+			"card":          c,
+			"viewUrl":       s.ViewURL(c),
+			"visualizePath": vizPath,
+		})
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
 	}
@@ -293,12 +347,20 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 				writeCardErr(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "card": c, "viewUrl": s.ViewURL(c)})
+			vizPath := s.writeVisualizePreview(c)
+			s.NotifyBoardChange()
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":            true,
+				"card":          c,
+				"viewUrl":       s.ViewURL(c),
+				"visualizePath": vizPath,
+			})
 		case http.MethodDelete:
 			if err := s.opts.Cards.Delete(cardID); err != nil {
 				writeCardErr(w, err)
 				return
 			}
+			s.NotifyBoardChange()
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": cardID})
 		default:
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
@@ -347,6 +409,34 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 			"detached":      c.Detached,
 			"stateRevision": c.StateRevision,
 			"viewUrl":       s.ViewURL(c),
+		})
+
+	case "keep":
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+			return
+		}
+		if !s.requireUIToken(w, r) {
+			return
+		}
+		var req struct {
+			Pinned bool `json:"pinned"`
+		}
+		if err := decodeJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		c, err := s.opts.Cards.SetPinned(cardID, req.Pinned)
+		if err != nil {
+			writeCardErr(w, err)
+			return
+		}
+		s.NotifyBoardChange()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"cardId": c.ID,
+			"pinned": c.Pinned,
+			"card":   c,
 		})
 
 	case "pin":
@@ -500,6 +590,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "settings": s.opts.Settings.Get()})
 	case http.MethodPost:
+		if !s.requireUIToken(w, r) {
+			return
+		}
 		var patch settings.Patch
 		if err := decodeJSON(r, &patch); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -510,6 +603,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
+		s.NotifyBoardChange()
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "settings": updated})
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
@@ -547,7 +641,12 @@ func (s *Server) handleCardView(w http.ResponseWriter, r *http.Request) {
 		Pinned:        c.Pinned,
 		Theme:         theme,
 	}, s.BaseURL())
-	csp := fmt.Sprintf("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src %s; img-src 'self' data: blob:; font-src 'self' data:", s.BaseURL())
+	var csp string
+	if r.URL.Query().Get("embed") == "1" {
+		csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:"
+	} else {
+		csp = fmt.Sprintf("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src %s; img-src 'self' data: blob:; font-src 'self' data:", s.BaseURL())
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", csp)
 	w.Header().Set("Cache-Control", "no-store")

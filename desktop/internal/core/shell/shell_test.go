@@ -46,4 +46,27 @@ func TestShellOutputs(t *testing.T) {
 	if !strings.Contains(spliced, `data-card-sizing="viewport"`) || !strings.Contains(spliced, "--hana-bg-card") || !strings.Contains(spliced, `"Updated"`) {
 		t.Fatalf("spliced complete HTML missing viewport attr, --hana-* vars, or updated state")
 	}
+	if !strings.Contains(spliced, "__showcardFrame") {
+		t.Fatalf("detached bridge missing embedded iframe postMessage support")
+	}
+
+	// Visualize HTML fragment for ChatGPT Work (no <!doctype>/<html>/<head>/<body>, no fetch)
+	for _, tc := range []struct {
+		name string
+		snap CardSnapshot
+	}{
+		{"custom", snap},
+		{"complete-doc", CardSnapshot{ID: "card-folio1", Title: "Folio", HTML: fullDoc, State: map[string]any{"title": "Updated"}}},
+	} {
+		frag := BuildVisualizeFragmentHTML(tc.snap)
+		lower := strings.ToLower(frag)
+		for _, forbidden := range []string{"<!doctype", "<html", "<head", "<body", "fetch("} {
+			if strings.Contains(lower, forbidden) {
+				t.Fatalf("visualize fragment (%s) must not contain %q", tc.name, forbidden)
+			}
+		}
+		if !strings.Contains(frag, "#sc-viz-") || !strings.Contains(frag, "data-card-state") || !strings.Contains(frag, "--bg-card: #FCFAF5") {
+			t.Fatalf("visualize fragment (%s) missing required Hana tokens or root", tc.name)
+		}
+	}
 }

@@ -50,6 +50,12 @@ When the user asks for a visual summary card, comparison table, timeline, PPT sl
    - ` + "`hana-magic-piano`" + `: 魔法卡片 · 双八度钢琴
    - ` + "`hana-magic-note`" + `: 魔法卡片 · 纸感便签
 3. **Custom HTML cards (` + "`hana-card-style`" + `)**: when no template fits, author clean self-contained HTML using host CSS variables (` + "`--bg-card`" + `, ` + "`--text`" + `, ` + "`--border`" + `, ` + "`--accent`" + `, ` + "`--font-serif`" + `, ` + "`--font-ui`" + `) and ` + "`window.card.state`" + `, then call ` + "`show_card({ title, html, state })`" + `.
+4. **ChatGPT Work / Codex inline rendering (` + "`visualize`" + `)**:
+   - Always mint the card via ` + "`show_card`" + ` first so it syncs to the Showcard desktop Chalkboard and supports Detach.
+   - ` + "`show_card`" + ` returns a ` + "`visualizePath`" + ` pointing to a ready-to-render Hana warm-paper HTML fragment (no ` + "`<!doctype>`" + `/wrapper tags, no ` + "`fetch`" + `).
+   - When running in ChatGPT Work / Codex where inline ` + "`visualize`" + ` display is supported, copy ` + "`visualizePath`" + ` untouched into your thread's writable visualization/work directory if needed (so the conversation can read it), and emit a standalone line in your final response:
+     ` + "```text\n\ue200visualize\ue202{\"path\":\"<absolute-path-to-fragment>.html\"}\ue201\n```" + `
+   - Do NOT strip or rewrite the Hana warm-paper styling; keep the fragment intact so the card renders inline in authentic Hana style.
 `
 
 // DetectAll inspects the 4 target Coding Agents read-only.

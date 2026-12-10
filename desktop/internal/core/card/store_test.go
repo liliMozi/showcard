@@ -117,4 +117,22 @@ func TestCardLifecycleAndInvariants(t *testing.T) {
 	if len(reloaded.List()) != 2 {
 		t.Fatalf("expected 2 persisted cards, got %d", len(reloaded.List()))
 	}
+
+	// Showcard 2.0 in-place Keep (SetPinned) preserves entity ID
+	kept, err := reloaded.SetPinned(c.ID, true)
+	if err != nil || !kept.Pinned || kept.ID != c.ID {
+		t.Fatalf("SetPinned(true) failed: kept=%+v err=%v", kept, err)
+	}
+	unkept, err := reloaded.SetPinned(c.ID, false)
+	if err != nil || unkept.Pinned || unkept.ID != c.ID {
+		t.Fatalf("SetPinned(false) failed: unkept=%+v err=%v", unkept, err)
+	}
+	reloaded2, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen2: %v", err)
+	}
+	got, ok := reloaded2.Get(c.ID)
+	if !ok || got.Pinned {
+		t.Fatalf("expected persisted unpinned card, got ok=%v card=%+v", ok, got)
+	}
 }

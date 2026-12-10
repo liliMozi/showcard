@@ -2,45 +2,45 @@ package app
 
 import (
 	"fmt"
-	"runtime"
+	"net/url"
+	"os"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 
 	"showcard-desktop/internal/core/card"
 	"showcard-desktop/internal/core/server"
 	"showcard-desktop/internal/core/settings"
-	"showcard-desktop/internal/panel"
 )
 
 type detachedEntry struct {
-	win *mygo.Window
-	wv  *mygo.WebView
+	win         *mygo.Window
+	alwaysOnTop bool
+	fullScreen  bool
 }
 
-// cardWindowManager owns native detached Showcard windows (native Evergarden titlebar + embedded ui.WebView).
+// cardWindowManager owns frameless WebView detached Showcard windows (zero traffic lights, complete Hana 7-btn chrome).
 type cardWindowManager struct {
-	mu         sync.Mutex
-	open       map[string]*detachedEntry
-	cards      *card.Store
-	settings   *settings.Store
-	srv        *server.Server
-	exportCard func(cardID string) (string, error)
+	mu       sync.Mutex
+	open     map[string]*detachedEntry
+	app      *App
+	cards    *card.Store
+	settings *settings.Store
+	srv      *server.Server
 }
 
-func newCardWindowManager(cards *card.Store, sets *settings.Store, srv *server.Server, exportFn func(string) (string, error)) *cardWindowManager {
+func newCardWindowManager(a *App, cards *card.Store, sets *settings.Store, srv *server.Server) *cardWindowManager {
 	return &cardWindowManager{
-		open:       map[string]*detachedEntry{},
-		cards:      cards,
-		settings:   sets,
-		srv:        srv,
-		exportCard: exportFn,
+		open:     map[string]*detachedEntry{},
+		app:      a,
+		cards:    cards,
+		settings: sets,
+		srv:      srv,
 	}
 }
 
-// Open creates or focuses the detached native window for cardID (must be called on the main thread).
+// Open creates or focuses the frameless detached WebView window for cardID (must be called on the main thread).
 func (m *cardWindowManager) Open(cardID string) {
 	c, ok := m.cards.Get(cardID)
 	if !ok {
@@ -58,12 +58,9 @@ func (m *cardWindowManager) Open(cardID string) {
 	m.mu.Unlock()
 
 	st := m.settings.Get()
-	sysDark := mygo.Theme.IsDark()
-	bgHex := panel.ShellBackgroundHex(st.Theme, sysDark)
-	alwaysOnTop := ui.NewSignal(st.AlwaysOnTop)
-	viewURL := m.srv.ViewURL(c)
+	bgHex := detachedShellBackgroundHex(st.Theme, mygo.Theme.IsDark())
 
-	width := c.PreferredWidthPx + 32
+	width := c.PreferredWidthPx + 24
 	if width < 420 {
 		width = 420
 	}
@@ -71,132 +68,134 @@ func (m *cardWindowManager) Open(cardID string) {
 		width = 960
 	}
 
-	var win *mygo.Window
-	var wv *mygo.WebView
+	q := url.Values{}
+	q.Set("cardId", c.ID)
 
-	win = mygo.NewWindow(mygo.WindowOptions{
-		Title:                c.Title,
-		Width:                width,
-		Height:               560,
-		MinWidth:             320,
-		MinHeight:            260,
-		BackgroundColor:      bgHex,
-		AlwaysOnTop:          st.AlwaysOnTop,
-		TitleBarStyle:        mygo.TitleBarHidden,
-		HideWindowButtons:    runtime.GOOS == "windows",
-		TrafficLightPosition: &mygo.Point{X: 14, Y: 12},
-		StateKey:             "card-" + c.ID,
-		Content: ui.View(func() {
-			if wv == nil && win != nil {
-				created, err := win.NewWebView(mygo.WebViewOptions{
-					URL:             viewURL,
-					BackgroundColor: bgHex,
-				})
-				if err == nil {
-					wv = created
-					m.mu.Lock()
-					if ent := m.open[cardID]; ent != nil {
-						ent.wv = wv
-					}
-					m.mu.Unlock()
-				}
-			}
-
-			ui.Column().Style(s.Of(
-				s.Width(s.Fill),
-				s.Height(s.Fill),
-				s.Background(s.Hex(bgHex)),
-			)).Children(func() {
-				// Native Evergarden-style card window titlebar (physically isolated from untrusted card HTML).
-				ui.Row().DragWindow().Style(s.Of(
-					s.Width(s.Fill),
-					s.Height(36),
-					s.Padding(0, 10, 0, 72),
-					s.Gap(8),
-					s.Align(s.Center),
-					s.Shrink(0),
-				)).Children(func() {
-					ui.Text(c.Title).Style(s.Of(
-						s.Grow(1),
-						s.FontSize(13),
-						s.FontWeight(s.Semibold),
-						s.MaxLines(1),
-					))
-					ui.ButtonBase().Label("置顶").OnClick(func() {
-						next := !alwaysOnTop.Peek()
-						alwaysOnTop.Set(next)
-						if win != nil {
-							win.SetAlwaysOnTop(next)
-						}
-					}).Style(s.Dynamic(func() s.Attr {
-						on := alwaysOnTop.Get()
-						bg := s.RGBA(0, 0, 0, 0.05)
-						if on {
-							bg = s.RGBA(83, 125, 150, 0.18)
-						}
-						return s.Of(s.Height(24), s.Padding(0, 8, 0, 8), s.Radius(6), s.Align(s.Center), s.Background(bg))
-					})).Children(func() {
-						ui.Text(func() string {
-							if alwaysOnTop.Get() {
-								return "已置顶"
-							}
-							return "置顶"
-						}).Style(s.Of(s.FontSize(11.5)))
-					})
-					ui.ButtonBase().Label("钉住").OnClick(func() {
-						_, _ = m.cards.PinFork(cardID)
-					}).Style(s.Of(
-						s.Height(24), s.Padding(0, 8, 0, 8), s.Radius(6),
-						s.Align(s.Center), s.Background(s.RGBA(0, 0, 0, 0.05)),
-					)).Children(func() {
-						ui.Text("钉住").Style(s.Of(s.FontSize(11.5)))
-					})
-					ui.ButtonBase().Label("导出").OnClick(func() {
-						if m.exportCard != nil {
-							_, _ = m.exportCard(cardID)
-						}
-					}).Style(s.Of(
-						s.Height(24), s.Padding(0, 8, 0, 8), s.Radius(6),
-						s.Align(s.Center), s.Background(s.RGBA(0, 0, 0, 0.05)),
-					)).Children(func() {
-						ui.Text("导出").Style(s.Of(s.FontSize(11.5)))
-					})
-				})
-
-				// Embedded sandboxed Showcard WebView body.
-				ui.Box().Style(s.Of(
-					s.Grow(1),
-					s.Width(s.Fill),
-					s.Padding(0, 6, 6, 6),
-				)).Children(func() {
-					if wv != nil {
-						ui.WebView(wv).Style(s.Of(
-							s.Width(s.Fill),
-							s.Height(s.Fill),
-							s.Radius(8),
-						))
-					} else {
-						ui.Text(fmt.Sprintf("正在加载 %s…", c.Title)).Style(s.Of(s.Padding(16), s.FontSize(13)))
-					}
-				})
-			})
-		}),
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:             c.Title,
+		URL:               m.app.uiPageURL("/ui/detached.html", q),
+		Width:             width,
+		Height:            580,
+		MinWidth:          320,
+		MinHeight:         260,
+		BackgroundColor:   bgHex,
+		AlwaysOnTop:       st.AlwaysOnTop,
+		TitleBarStyle:     mygo.TitleBarHidden,
+		HideWindowButtons: true, // Zero macOS traffic lights — custom-drawn Hana chrome only.
+		StateKey:          "card-" + c.ID,
 	})
+
+	ent := &detachedEntry{
+		win:         win,
+		alwaysOnTop: st.AlwaysOnTop,
+		fullScreen:  false,
+	}
 
 	m.mu.Lock()
-	m.open[cardID] = &detachedEntry{win: win, wv: wv}
+	m.open[cardID] = ent
 	m.mu.Unlock()
 
+	win.OnEnterFullScreen(func() {
+		m.mu.Lock()
+		ent.fullScreen = true
+		m.mu.Unlock()
+		go func() { _, _ = win.Page().Eval("window.__showcardSetFullScreen && window.__showcardSetFullScreen(true)") }()
+	})
+	win.OnLeaveFullScreen(func() {
+		m.mu.Lock()
+		ent.fullScreen = false
+		m.mu.Unlock()
+		go func() { _, _ = win.Page().Eval("window.__showcardSetFullScreen && window.__showcardSetFullScreen(false)") }()
+	})
 	win.OnClosed(func() {
 		m.mu.Lock()
-		ent := m.open[cardID]
 		delete(m.open, cardID)
 		m.mu.Unlock()
-		if ent != nil && ent.wv != nil {
-			ent.wv.Destroy()
-		}
 		_ = m.cards.SetDetached(cardID, false)
 	})
+}
+
+// HandleAction executes a privileged window-chrome command from detached.html.
+func (m *cardWindowManager) HandleAction(cardID, action string, _ map[string]any) (map[string]any, error) {
+	m.mu.Lock()
+	ent := m.open[cardID]
+	m.mu.Unlock()
+	if ent == nil || ent.win == nil {
+		return nil, fmt.Errorf("window not open for %s", cardID)
+	}
+	win := ent.win
+
+	switch action {
+	case "state":
+		c, _ := m.cards.Get(cardID)
+		m.mu.Lock()
+		res := map[string]any{
+			"alwaysOnTop": ent.alwaysOnTop,
+			"fullScreen":  ent.fullScreen,
+			"pinned":      c.Pinned,
+		}
+		m.mu.Unlock()
+		return res, nil
+
+	case "close":
+		mygo.RunOnMain(func() { win.Close() })
+		return map[string]any{"closed": true}, nil
+
+	case "minimize":
+		mygo.RunOnMain(func() { win.Minimize() })
+		return map[string]any{"minimized": true}, nil
+
+	case "fullscreen":
+		mygo.RunOnMain(func() { win.ToggleFullScreen() })
+		return map[string]any{"toggled": true}, nil
+
+	case "pin-top":
+		m.mu.Lock()
+		next := !ent.alwaysOnTop
+		ent.alwaysOnTop = next
+		m.mu.Unlock()
+		mygo.RunOnMain(func() { win.SetAlwaysOnTop(next) })
+		return map[string]any{"alwaysOnTop": next}, nil
+
+	case "dock-back":
+		mygo.RunOnMain(func() {
+			m.app.OpenBoard()
+			win.Close()
+		})
+		return map[string]any{"dockedBack": true}, nil
+
+	case "screenshot":
+		pngBytes, err := win.CapturePage()
+		if err != nil {
+			return nil, fmt.Errorf("capture page: %w", err)
+		}
+		defaultName := "showcard.png"
+		if c, ok := m.cards.Get(cardID); ok && strings.TrimSpace(c.Title) != "" {
+			defaultName = strings.ReplaceAll(strings.TrimSpace(c.Title), "/", "-") + ".png"
+		}
+		savePath, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Title:       "保存卡片截图 (.png)",
+			DefaultPath: defaultName,
+			Filters:     []mygo.FileFilter{{Name: "PNG Image", Extensions: []string{"png"}}},
+		})
+		if err != nil || savePath == "" {
+			return map[string]any{"savedPath": ""}, err
+		}
+		if err := os.WriteFile(savePath, pngBytes, 0o644); err != nil {
+			return nil, err
+		}
+		return map[string]any{"savedPath": savePath}, nil
+
+	case "export":
+		savedPath, err := m.app.exportCardWithDialog(cardID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"savedPath": savedPath}, nil
+
+	default:
+		return nil, fmt.Errorf("unknown window action: %s", action)
+	}
 }
 
 // CloseAll destroys all detached card windows cleanly during app quit.
@@ -209,9 +208,6 @@ func (m *cardWindowManager) CloseAll() {
 	m.open = map[string]*detachedEntry{}
 	m.mu.Unlock()
 	for _, ent := range all {
-		if ent.wv != nil {
-			ent.wv.Destroy()
-		}
 		if ent.win != nil {
 			ent.win.Destroy()
 		}

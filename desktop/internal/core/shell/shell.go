@@ -236,6 +236,11 @@ var (
 	reDataCardStateTag  = regexp.MustCompile(`(?is)<script\b[^>]*\bdata-card-state\b[^>]*>.*?</script>`)
 	reDataSizingAttr    = regexp.MustCompile(`(?i)\bdata-card-sizing\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
 	reDataThemeAttr     = regexp.MustCompile(`(?i)\bdata-theme\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)`)
+	reStyleBlock        = regexp.MustCompile(`(?is)<style\b[^>]*>(.*?)</style>`)
+	reBodyBlock         = regexp.MustCompile(`(?is)<body\b[^>]*>(.*?)</body>`)
+	reScriptBlock       = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script>`)
+	reNonIDChars        = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+	reRootOrBodySel     = regexp.MustCompile(`(?m)(^|[},;\s])(:root|html|body)([\s\[.:,{])`)
 )
 
 func safeJSON(v any) string {
@@ -683,9 +688,53 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
 (function () {
   const META = ` + safeJSON(meta) + `;
   const API = ` + safeJSON(apiBase) + `;
+  const isEmbedded = (function () { try { return window.parent && window.parent !== window; } catch (_) { return true; } })();
   let state = Object.assign({}, META.state);
   let rev = META.stateRevision;
   const listeners = new Set();
+  const pending = new Map();
+  let nextReq = 1;
+
+  function notify() {
+    for (const fn of listeners) { try { fn(state, rev); } catch (_) {} }
+  }
+
+  function postBridge(action, payload) {
+    return new Promise((resolve) => {
+      const reqId = 'sc-' + (nextReq++);
+      const timer = setTimeout(() => {
+        pending.delete(reqId);
+        resolve({ ok: false, code: 'CARD_HOST_TIMEOUT', error: 'Host bridge timeout', result: {} });
+      }, 6000);
+      pending.set(reqId, { resolve, timer });
+      try {
+        window.parent.postMessage({ __showcardFrame: true, cardId: META.cardId, reqId, action, payload }, '*');
+      } catch (e) {
+        clearTimeout(timer);
+        pending.delete(reqId);
+        resolve({ ok: false, code: 'CARD_HOST_STORAGE_FAILED', error: String(e), result: {} });
+      }
+    });
+  }
+
+  if (isEmbedded) {
+    window.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object' || !msg.__showcardHost) return;
+      if (msg.reqId && pending.has(msg.reqId)) {
+        const entry = pending.get(msg.reqId);
+        pending.delete(msg.reqId);
+        clearTimeout(entry.timer);
+        entry.resolve(msg.response || { ok: false, result: {} });
+        return;
+      }
+      if (msg.type === 'state' && msg.cardId === META.cardId) {
+        if (msg.state && typeof msg.state === 'object') state = msg.state;
+        if (typeof msg.stateRevision === 'number') rev = msg.stateRevision;
+        notify();
+      }
+    });
+  }
 
   window.card = {
     state: {
@@ -696,6 +745,19 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
       async set(keyOrObj, value) {
         const isObj = keyOrObj && typeof keyOrObj === 'object' && !Array.isArray(keyOrObj);
         const body = isObj ? { state: keyOrObj, replace: true } : { key: String(keyOrObj), value };
+        if (isEmbedded) {
+          if (isObj) state = Object.assign({}, keyOrObj);
+          else state = Object.assign({}, state, { [String(keyOrObj)]: value });
+          notify();
+          const res = await postBridge('state.set', body);
+          if (res && res.ok && res.result) {
+            if (res.result.state) state = res.result.state;
+            if (typeof res.result.revision === 'number') rev = res.result.revision;
+            notify();
+            return res;
+          }
+          return res || { ok: true, result: { state: Object.assign({}, state), revision: rev } };
+        }
         const res = await fetch(API + '/api/cards/' + encodeURIComponent(META.cardId) + '/state', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -704,12 +766,16 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
         if (res && res.ok) {
           state = res.state || state;
           rev = res.stateRevision || rev;
-          for (const fn of listeners) { try { fn(state, rev); } catch (_) {} }
+          notify();
           return { ok: true, result: { state, revision: rev } };
         }
         return { ok: false, code: (res && res.code) || 'CARD_HOST_STORAGE_FAILED', error: (res && res.error) || 'State update failed', result: {} };
       },
       onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+    },
+    async detach() {
+      if (isEmbedded) return postBridge('detach', {});
+      return { ok: true, result: { detached: true } };
     },
     async invoke() { return { ok: false, code: 'CARD_HOST_TOOL_UNAVAILABLE', error: 'No tool bindings configured', result: {} }; },
     async emit() { return { ok: false, code: 'CARD_HOST_CAPABILITY_NOT_SUPPORTED', error: 'Detached window has no direct chat route', result: {} }; },
@@ -723,14 +789,14 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
   } else {
     bindDataPersist(document);
   }
-  if (API && typeof EventSource !== 'undefined') {
+  if (!isEmbedded && API && typeof EventSource !== 'undefined') {
     const es = new EventSource(API + '/api/cards/' + encodeURIComponent(META.cardId) + '/events');
     es.addEventListener('state', (ev) => {
       try {
         const data = JSON.parse(ev.data);
         if (data.state) state = data.state;
         if (typeof data.stateRevision === 'number') rev = data.stateRevision;
-        for (const fn of listeners) { try { fn(state, rev); } catch (_) {} }
+        notify();
       } catch (_) {}
     });
   }
@@ -921,4 +987,269 @@ func nonNilMap(m map[string]any) map[string]any {
 		return map[string]any{}
 	}
 	return m
+}
+
+// BuildVisualizeFragmentHTML builds a self-contained Hana warm-paper HTML fragment
+// compatible with ChatGPT Work / Codex `visualize` inline rendering (no <!doctype>/<html>/<head>/<body>,
+// no fetch/XHR/WebSocket, state backed by window.openai.widgetState / setWidgetState).
+func BuildVisualizeFragmentHTML(card CardSnapshot) string {
+	safeID := reNonIDChars.ReplaceAllString(card.ID, "-")
+	if safeID == "" {
+		safeID = "card"
+	}
+	rootID := "sc-viz-" + safeID
+	selector := "#" + rootID
+
+	var styles strings.Builder
+	var bodyHTML string
+	var scripts []string
+	var manifestJSON string
+
+	raw := card.HTML
+	if isCompleteHTMLDocument(raw) {
+		for _, m := range reStyleBlock.FindAllStringSubmatch(raw, -1) {
+			styles.WriteString(scopeCSSForRoot(m[1], selector))
+			styles.WriteByte('\n')
+		}
+		if bm := reBodyBlock.FindStringSubmatch(raw); len(bm) > 1 {
+			bodyHTML = bm[1]
+		} else {
+			bodyHTML = raw
+		}
+		// Extract scripts from the entire document (keeping manifest JSON, dropping old data-card-state).
+		bodyHTML = reStyleBlock.ReplaceAllString(bodyHTML, "")
+		for _, m := range reScriptBlock.FindAllStringSubmatch(raw, -1) {
+			attrs := strings.ToLower(m[1])
+			code := strings.TrimSpace(m[2])
+			if strings.Contains(attrs, "data-card-state") {
+				continue
+			}
+			if strings.Contains(attrs, "data-card-manifest") {
+				manifestJSON = code
+				continue
+			}
+			if strings.Contains(attrs, "application/json") {
+				continue
+			}
+			if code != "" {
+				scripts = append(scripts, code)
+			}
+		}
+		bodyHTML = reScriptBlock.ReplaceAllString(bodyHTML, "")
+	} else {
+		for _, m := range reStyleBlock.FindAllStringSubmatch(raw, -1) {
+			styles.WriteString(scopeCSSForRoot(m[1], selector))
+			styles.WriteByte('\n')
+		}
+		bodyHTML = reStyleBlock.ReplaceAllString(raw, "")
+		for _, m := range reScriptBlock.FindAllStringSubmatch(bodyHTML, -1) {
+			attrs := strings.ToLower(m[1])
+			code := strings.TrimSpace(m[2])
+			if strings.Contains(attrs, "data-card-state") || strings.Contains(attrs, "application/json") {
+				continue
+			}
+			if code != "" {
+				scripts = append(scripts, code)
+			}
+		}
+		bodyHTML = reScriptBlock.ReplaceAllString(bodyHTML, "")
+		bodyHTML = `<div class="sc-doc">` + bodyHTML + `</div>`
+	}
+
+	var out strings.Builder
+	out.WriteString("<style>\n")
+	out.WriteString(selector + ` {
+  --bg: #F8F4ED;
+  --bg-card: #FCFAF5;
+  --sidebar-bg: #F4F0EA;
+  --text: #3B3D3F;
+  --text-light: rgba(59, 61, 63, 0.78);
+  --text-muted: #6B6F73;
+  --border: rgba(122, 96, 88, 0.18);
+  --accent: #537D96;
+  --accent-hover: #456A80;
+  --accent-light: rgba(83, 125, 150, 0.10);
+  --accent-rgb: 83, 125, 150;
+  --green: #3F7D58;
+  --danger: #8B3A3A;
+  --overlay-subtle: rgba(59, 61, 63, 0.05);
+  --radius-card: 8px;
+  --control-radius: 8px;
+  --radius-chat-card: 12px;
+  --radius-chat-card-inner: 6px;
+  --corner-radius-scale: 1;
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --font-serif: 'EB Garamond', 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', 'STSong', Georgia, serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --card-shadow: 0 2px 10px rgba(59, 61, 63, 0.08), 0 1px 2px rgba(59, 61, 63, 0.04);
+  --hana-bg: var(--bg);
+  --hana-bg-card: var(--bg-card);
+  --hana-sidebar-bg: var(--sidebar-bg);
+  --hana-text: var(--text);
+  --hana-text-light: var(--text-light);
+  --hana-text-muted: var(--text-muted);
+  --hana-border: var(--border);
+  --hana-accent: var(--accent);
+  --hana-accent-hover: var(--accent-hover);
+  --hana-accent-light: var(--accent-light);
+  --hana-accent-rgb: var(--accent-rgb);
+  --hana-green: var(--green);
+  --hana-danger: var(--danger);
+  --hana-corner-radius-scale: var(--corner-radius-scale);
+  --hana-font-ui: var(--font-ui);
+  --hana-font-serif: var(--font-serif);
+  --hana-font-mono: var(--font-mono);
+  position: relative;
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chat-card);
+  box-shadow: var(--card-shadow);
+  font-family: var(--font-ui);
+  overflow: hidden;
+}
+@media (prefers-color-scheme: dark) {
+  ` + selector + ` {
+    --bg: #383E43;
+    --bg-card: #41484E;
+    --sidebar-bg: #31363A;
+    --text: #EBEEF0;
+    --text-light: rgba(235, 238, 240, 0.82);
+    --text-muted: #C5CACE;
+    --border: rgba(225, 234, 240, 0.18);
+    --accent: #93BCD8;
+    --accent-hover: #A6C8DF;
+    --accent-light: rgba(147, 188, 216, 0.14);
+    --accent-rgb: 147, 188, 216;
+    --green: #4F946B;
+    --danger: #E0938E;
+    --overlay-subtle: rgba(235, 238, 240, 0.08);
+    --card-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
+  }
+}
+` + selector + ` * { box-sizing: border-box; }
+` + selector + ` .sc-viz-detach {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 20;
+  display: none;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+` + selector + ` .sc-viz-detach:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--bg-card);
+}
+` + selector + ` .sc-doc { padding: 20px 22px; line-height: 1.65; font-size: 14px; }
+` + selector + ` .sc-doc h1 { font-family: var(--font-serif); font-size: 24px; margin: 0 0 10px 0; }
+` + selector + ` .sc-doc table { width: 100%; border-collapse: collapse; font-size: 13.5px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+` + selector + ` .sc-doc th { background: var(--sidebar-bg); padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); }
+` + selector + ` .sc-doc td { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+`)
+	if styles.Len() > 0 {
+		out.WriteString(styles.String())
+	}
+	out.WriteString("</style>\n")
+
+	out.WriteString(`<div id="` + html.EscapeString(rootID) + `" class="sc-viz-root" data-card-sizing="content">`)
+	out.WriteString(`<button type="button" class="sc-viz-detach" id="` + html.EscapeString(rootID) + `-detach" title="在 Showcard 桌面拆窗">拆窗</button>`)
+	if manifestJSON != "" {
+		out.WriteString(`<script type="application/json" data-card-manifest>` + manifestJSON + `</script>`)
+	}
+	out.WriteString(`<script type="application/json" data-card-state>` + safeJSON(nonNilMap(card.State)) + `</script>`)
+	out.WriteString(bodyHTML)
+	out.WriteString("</div>\n")
+
+	// Bridge script wired to window.openai.widgetState / setWidgetState (no fetch/XHR/WebSocket).
+	out.WriteString("<script>\n(function () {\n")
+	out.WriteString("  const ROOT_ID = " + safeJSON(rootID) + ";\n")
+	out.WriteString("  const CARD_ID = " + safeJSON(card.ID) + ";\n")
+	out.WriteString("  const SEED = " + safeJSON(nonNilMap(card.State)) + ";\n")
+	out.WriteString(`  const root = document.getElementById(ROOT_ID);
+  const detachBtn = document.getElementById(ROOT_ID + '-detach');
+  let state = Object.assign({}, SEED);
+  const listeners = new Set();
+  function readSaved() {
+    try {
+      const ws = window.openai && window.openai.widgetState;
+      const saved = ws && (ws.privateContent || ws.modelContent || ws);
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+        state = Object.assign({}, SEED, saved);
+      }
+    } catch (_) {}
+  }
+  readSaved();
+  function persist() {
+    try {
+      if (window.openai && typeof window.openai.setWidgetState === 'function') {
+        window.openai.setWidgetState({ modelContent: state, privateContent: state }).catch(() => {});
+      }
+    } catch (_) {}
+  }
+  window.card = {
+    state: {
+      async get(key) {
+        if (key === undefined) return { ok: true, result: { state: Object.assign({}, state) } };
+        return { ok: true, result: { value: state[key], state: Object.assign({}, state) } };
+      },
+      async set(k, v) {
+        if (k && typeof k === 'object' && !Array.isArray(k)) state = Object.assign({}, k);
+        else state = Object.assign({}, state, { [String(k)]: v });
+        persist();
+        for (const fn of listeners) { try { fn(state); } catch (_) {} }
+        return { ok: true, result: { state: Object.assign({}, state) } };
+      },
+      onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+    },
+    async invoke() { return { ok: false, code: 'CARD_HOST_TOOL_UNAVAILABLE', error: 'Inline preview mode', result: {} }; },
+    async emit() { return { ok: false, code: 'CARD_HOST_CAPABILITY_NOT_SUPPORTED', error: 'Inline preview mode', result: {} }; },
+    async capabilities() { return { ok: true, result: { environment: 'host', capabilities: { state: 'available', invoke: 'requires_host', emit: 'requires_host' } } }; }
+  };
+` + dataPersistBinderJS + `
+  window.addEventListener('openai:set_globals', (ev) => {
+    const ws = ev && ev.detail && ev.detail.globals && ev.detail.globals.widgetState;
+    const saved = ws && (ws.privateContent || ws.modelContent || ws);
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      state = Object.assign({}, SEED, saved);
+      for (const fn of listeners) { try { fn(state); } catch (_) {} }
+    }
+  });
+  if (detachBtn && window.openai && typeof window.openai.sendFollowUpMessage === 'function') {
+    detachBtn.style.display = 'inline-flex';
+    detachBtn.addEventListener('click', () => {
+      window.openai.sendFollowUpMessage({
+        prompt: '请调用 showcard 的 card_detach 工具将卡片 ' + CARD_ID + ' 拆窗到桌面',
+        title: '在 Showcard 桌面拆窗'
+      }).catch(() => {});
+    });
+  }
+  if (root) bindDataPersist(root);
+})();
+</script>
+`)
+	for _, code := range scripts {
+		out.WriteString("<script>\n")
+		out.WriteString(code)
+		out.WriteString("\n</script>\n")
+	}
+	return out.String()
+}
+
+func scopeCSSForRoot(css, rootSelector string) string {
+	return reRootOrBodySel.ReplaceAllString(css, "${1}"+rootSelector+"${3}")
 }

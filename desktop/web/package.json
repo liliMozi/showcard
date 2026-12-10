@@ -1,0 +1,9 @@
+{
+  "name": "showcard-desktop-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/board/main.ts --target=browser --minify --outfile=../internal/webui/dist/board.js && bun build src/store/main.ts --target=browser --minify --outfile=../internal/webui/dist/store.js && bun build src/detached/main.ts --target=browser --minify --outfile=../internal/webui/dist/detached.js && cp html/*.html ../internal/webui/dist/ && cp src/styles/*.css ../internal/webui/dist/",
+    "test": "bun test"
+  }
+}

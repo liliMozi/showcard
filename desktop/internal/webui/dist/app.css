@@ -1,0 +1,1072 @@
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: default;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ─── Shared Window Shell ──────────────────────────────────────────────────── */
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+
+.app-shell--detached {
+  background: var(--shell-bg);
+}
+
+.titlebar {
+  --app-region: drag;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 38px;
+  padding: 0 10px 0 80px;
+  flex: none;
+}
+
+.titlebar--store {
+  height: 42px;
+  padding: 0 14px 0 80px;
+}
+
+.titlebar-brand {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.titlebar-brand img {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: block;
+}
+
+.titlebar-brand span {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+
+.titlebar-actions {
+  --app-region: no-drag;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* ─── Hana 28×28 Quiet Icon Button (Titlebar & Detached Chrome) ────────────── */
+
+.chrome-btn {
+  --app-region: no-drag;
+  position: relative;
+  isolation: isolate;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  flex: none;
+  transition: color var(--duration-instant) var(--ease-out);
+}
+
+.chrome-btn::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  --sq-r: var(--radius-input);
+  clip-path: var(--sq);
+  background: transparent;
+  transition: background var(--duration-instant) var(--ease-out);
+}
+
+.chrome-btn:hover {
+  color: var(--text);
+}
+
+.chrome-btn:hover::before {
+  background: var(--overlay-light);
+}
+
+.chrome-btn[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.chrome-btn[aria-pressed="true"]::before {
+  background: var(--accent-light);
+}
+
+.chrome-btn--danger:hover {
+  color: var(--danger);
+}
+
+.chrome-btn--danger:hover::before {
+  background: var(--danger-hover-bg);
+}
+
+.chrome-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.chrome-btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* ─── Card-in-Card 卡白 Sheet (#FCFAF5 / #41484E) ──────────────────────────── */
+
+.sheet-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 0 7px 7px 7px;
+  display: flex;
+  filter: var(--drop-xs);
+}
+
+.sheet {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  --sq-r: var(--sheet-radius);
+  clip-path: var(--sq);
+}
+
+.sheet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 50;
+  --sq-r: var(--sheet-radius);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border);
+}
+
+.sheet-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 22px 28px 22px;
+}
+
+/* ─── Hana Buttons (Zero 999px pills, --radius-card / --radius-input) ──────── */
+
+.hana-btn {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  transition: color var(--duration-instant) var(--ease-out);
+}
+
+.hana-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+  background: var(--overlay-subtle);
+  transition: background var(--duration-instant) var(--ease-out);
+}
+
+.hana-btn:hover::before {
+  background: var(--overlay-medium);
+}
+
+.hana-btn--primary {
+  color: #FCFAF5;
+}
+
+.hana-btn--primary::before {
+  background: var(--accent);
+}
+
+.hana-btn--primary:hover::before {
+  background: var(--accent-hover);
+}
+
+.hana-btn--sm {
+  height: 27px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+.hana-btn--sm::before {
+  --sq-r: var(--radius-input);
+}
+
+.hana-btn--active {
+  color: var(--accent);
+}
+
+.hana-btn--active::before {
+  background: var(--accent-light);
+}
+
+/* ─── Chalkboard Main Desk ─────────────────────────────────────────────────── */
+
+.board-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+  gap: 20px 18px;
+  align-items: start;
+}
+
+.board-empty {
+  height: 100%;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.board-empty-icon {
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
+.board-empty-text {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-muted);
+}
+
+/* ─── Card Tile on Chalkboard ──────────────────────────────────────────────── */
+
+.card-tile-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  filter: var(--drop-xs);
+  transition: transform var(--duration-fast) var(--ease-out), filter var(--duration-fast) var(--ease-out);
+}
+
+.card-tile-wrap:hover {
+  transform: translateY(-2px);
+  filter: var(--drop-md);
+}
+
+.card-tile-wrap.is-dragging {
+  opacity: 0.45;
+  transform: scale(0.97);
+}
+
+.card-tile {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: var(--bg-card);
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.card-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  --sq-r: var(--radius-card);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border);
+  transition: background var(--duration-instant) var(--ease-out);
+}
+
+.card-tile-wrap:hover .card-tile::after {
+  background: rgba(var(--accent-rgb), 0.36);
+}
+
+.card-tile-wrap.is-drop-target .card-tile::after {
+  --sq-w: 2px;
+  background: var(--accent);
+}
+
+.card-preview-viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bg-card);
+}
+
+.card-preview-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 640px;
+  height: 480px;
+  border: 0;
+  transform-origin: top left;
+  background: var(--bg-card);
+  pointer-events: none;
+}
+
+.card-tile-actions {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.card-tile-actions::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--radius-input);
+  clip-path: var(--sq);
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.card-tile-wrap:hover .card-tile-actions,
+.card-tile-wrap:focus-within .card-tile-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.card-tile-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px;
+  min-width: 0;
+}
+
+.card-tile-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-tile-pin {
+  flex: none;
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+}
+
+.card-tile-pin svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ─── Evergarden Messy-Stack Folder (Collapsed & Expanded) ─────────────────── */
+
+.folder-tile-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.folder-stack-stage {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  padding: 10px 14px;
+}
+
+.folder-tile-wrap.is-drop-target .folder-stack-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --sq-r: var(--radius-lg);
+  --sq-w: 2px;
+  clip-path: var(--sq-ring);
+  background: var(--accent);
+}
+
+.folder-stack-sheet {
+  position: absolute;
+  width: 82%;
+  height: 80%;
+  filter: var(--drop-sm);
+  transition: transform var(--duration-ios-spring) var(--ease-ios-spring);
+  will-change: transform;
+}
+
+.folder-stack-sheet-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-card);
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+  overflow: hidden;
+}
+
+.folder-stack-sheet-inner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  --sq-r: var(--radius-card);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border);
+}
+
+.folder-stack-empty {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--sidebar-bg);
+  color: var(--text-muted);
+  font-size: 12px;
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+}
+
+.folder-stack-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 4px;
+}
+
+.folder-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.folder-count {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.folder-expanded {
+  grid-column: 1 / -1;
+  position: relative;
+  padding: 14px 16px 18px 16px;
+  background: var(--sidebar-bg);
+  --sq-r: var(--radius-lg);
+  clip-path: var(--sq);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.folder-expanded::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --sq-r: var(--radius-lg);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border);
+}
+
+.folder-expanded.is-drop-target::after {
+  --sq-w: 2px;
+  background: var(--accent);
+}
+
+.folder-expanded-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-rename-input {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-input);
+  background: var(--bg-card);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  width: 180px;
+}
+
+.folder-expanded-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.folder-expanded-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+
+/* ─── In-Board Card Focus Overlay ──────────────────────────────────────────── */
+
+.focus-backdrop {
+  position: fixed;
+  inset: 38px 7px 7px 7px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  --sq-r: var(--sheet-radius);
+  clip-path: var(--sq);
+  animation: focus-in var(--duration-fast) var(--ease-out);
+}
+
+.focus-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  --sq-r: var(--sheet-radius);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border);
+}
+
+@keyframes focus-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.focus-bar {
+  height: 40px;
+  padding: 0 10px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex: none;
+}
+
+.focus-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.focus-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: var(--bg-card);
+}
+
+/* ─── Independent Store Window ─────────────────────────────────────────────── */
+
+.store-tabs {
+  --app-region: no-drag;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  position: absolute;
+}
+
+.store-tabs::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+  background: var(--overlay-subtle);
+}
+
+.store-tab {
+  position: relative;
+  isolation: isolate;
+  height: 26px;
+  padding: 0 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition: color var(--duration-instant) var(--ease-out);
+}
+
+.store-tab::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--radius-input);
+  clip-path: var(--sq);
+  background: transparent;
+  transition: background var(--duration-instant) var(--ease-out);
+}
+
+.store-tab:hover {
+  color: var(--text);
+}
+
+.store-tab[aria-selected="true"] {
+  color: var(--text);
+}
+
+.store-tab[aria-selected="true"]::before {
+  background: var(--bg-card);
+}
+
+.category-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+
+.cat-pill {
+  position: relative;
+  isolation: isolate;
+  min-height: 28px;
+  padding: 4px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition: color var(--duration-instant) var(--ease-out);
+}
+
+.cat-pill::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--radius-input);
+  clip-path: var(--sq);
+  background: transparent;
+  transition: background var(--duration-instant) var(--ease-out);
+}
+
+.cat-pill:hover {
+  color: var(--text);
+}
+
+.cat-pill:hover::before {
+  background: var(--overlay-subtle);
+}
+
+.cat-pill[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.cat-pill[aria-pressed="true"]::before {
+  background: var(--accent-light);
+}
+
+.recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.recipe-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--bg);
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+  cursor: pointer;
+  transition: background var(--duration-instant) var(--ease-out);
+}
+
+.recipe-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --sq-r: var(--radius-card);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border-subtle);
+}
+
+.recipe-card:hover {
+  background: var(--sidebar-bg);
+}
+
+.recipe-icon {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: block;
+  object-fit: cover;
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+}
+
+.recipe-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.recipe-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.recipe-summary {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.connect-section {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.section-title {
+  margin: 0 0 10px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.02em;
+}
+
+.agent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  background: var(--bg);
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+}
+
+.agent-row::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --sq-r: var(--radius-card);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border-subtle);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--border);
+  flex: none;
+}
+
+.status-dot--on {
+  background: var(--green);
+}
+
+.agent-name {
+  font-size: 13px;
+  font-weight: 500;
+  flex: 1;
+}
+
+.agent-mode {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 0;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 2px;
+  gap: 16px;
+}
+
+.setting-label {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.seg-group {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-group::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+  background: var(--overlay-subtle);
+}
+
+.seg-opt {
+  position: relative;
+  isolation: isolate;
+  height: 25px;
+  padding: 0 11px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.seg-opt::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  --sq-r: var(--radius-sm);
+  clip-path: var(--sq);
+  background: transparent;
+}
+
+.seg-opt[aria-pressed="true"] {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.seg-opt[aria-pressed="true"]::before {
+  background: var(--bg-card);
+}
+
+.hana-switch {
+  position: relative;
+  width: 34px;
+  height: 20px;
+  --sq-r: var(--radius-input);
+  clip-path: var(--sq);
+  background: var(--overlay-medium);
+  transition: background var(--duration-fast) var(--ease-out);
+}
+
+.hana-switch[aria-checked="true"] {
+  background: var(--accent);
+}
+
+.hana-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  --sq-r: var(--radius-sm);
+  clip-path: var(--sq);
+  background: #FCFAF5;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+.hana-switch[aria-checked="true"]::after {
+  transform: translateX(14px);
+}
+
+/* ─── Detached Card Window (Zero Traffic Lights, Complete Hana 7-Btn Chrome) ── */
+
+.detached-titlebar {
+  --app-region: drag;
+  height: 40px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.detached-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.detached-actions {
+  --app-region: no-drag;
+  display: flex;
+  align-items: center;
+  gap: 0;
+  flex: none;
+}
+
+.detached-body-wrap {
+  flex: 1;
+  min-height: 0;
+  padding: 0 7px 7px 7px;
+  display: flex;
+  filter: var(--drop-xs);
+}
+
+.detached-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-card);
+  --sq-r: var(--detached-body-radius);
+  clip-path: var(--sq);
+  overflow: hidden;
+}
+
+.detached-body::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+  --sq-r: var(--detached-body-radius);
+  --sq-w: 1px;
+  clip-path: var(--sq-ring);
+  background: var(--border);
+}
+
+.detached-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: var(--bg-card);
+}
+
+/* ─── Toast ────────────────────────────────────────────────────────────────── */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%) translateY(8px);
+  z-index: 120;
+  padding: 7px 14px;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--bg-card);
+  --sq-r: var(--radius-card);
+  clip-path: var(--sq);
+  filter: var(--drop-md);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-fast) var(--ease-out);
+}
+
+.toast[data-open="true"] {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
