@@ -21,6 +21,7 @@ export interface CardSummary {
 export interface BoardPage {
   id: string;
   name: string;
+  shape?: string;
   root: LayoutNode | null;
 }
 

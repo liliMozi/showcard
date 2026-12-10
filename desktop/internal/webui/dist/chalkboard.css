@@ -1,0 +1,632 @@
+/* ─── Hana Motion & Chrome Tokens ── */
+
+:root {
+  --chalkboard-motion-ease-ios: cubic-bezier(0.22, 1, 0.36, 1);
+  --chalkboard-motion-ease-return: cubic-bezier(0.22, 0.84, 0.24, 1);
+  --chalkboard-motion-duration-reorder: 0.56s;
+  --chalkboard-motion-duration-lift-shadow: 0.3s;
+  --chalkboard-motion-duration-lift-scale: 0.28s;
+  --chalkboard-motion-lift-intro-scale: 0.985;
+  --chalkboard-motion-flip-min: 260ms;
+  --chalkboard-motion-flip-max: 620ms;
+  --chalkboard-motion-flip-resize: 380ms;
+  --chalkboard-motion-flip-px-factor: 0.68;
+  --chalkboard-motion-lift-return-min: 320ms;
+  --chalkboard-motion-lift-return-max: 680ms;
+  --chalkboard-motion-lift-return-px-factor: 0.78;
+  --chalkboard-lifted-card-shadow: 0 14px 36px rgba(0, 0, 0, 0.12), 0 3px 10px rgba(0, 0, 0, 0.055);
+  --chalkboard-titlebar-action-surface: color-mix(in srgb, var(--bg-card) 96%, var(--bg) 4%);
+  --chalkboard-titlebar-action-veil: blur(8px);
+  --chalkboard-titlebar-action-veil-bg: color-mix(in srgb, var(--chalkboard-titlebar-action-surface) 88%, transparent);
+  --chalkboard-titlebar-action-border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+}
+
+body.is-board-interacting iframe {
+  pointer-events: none !important;
+}
+
+.main-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ─── Exact Hana PageNavigator (PageNavigator.module.css + chalkboard.module.css) ── */
+
+.chalkboard-page-bar {
+  --app-region: drag;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: max-content;
+  max-width: calc(100% - 196px);
+  padding: 0;
+}
+
+.titlebar:has([data-page-drop-palette]) {
+  z-index: 85;
+}
+
+.chalkboard-page-bar[data-page-drop-palette] {
+  z-index: 85;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-card);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.07);
+}
+
+.chalkboard-page-bar button,
+.chalkboard-page-bar input,
+.chalkboard-page-bar [role="button"] {
+  --app-region: no-drag;
+}
+
+.page-nav-track {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  --app-region: drag;
+}
+
+.page-nav-track::-webkit-scrollbar {
+  display: none;
+}
+
+.page-nav-items {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.page-dot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 29px;
+  flex-shrink: 0;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-muted);
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--ease-out),
+              color var(--duration-fast) var(--ease-out);
+}
+
+.page-dot-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: var(--overlay-light);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+  pointer-events: none;
+}
+
+.page-dot:hover .page-dot-pill,
+.page-dot--active .page-dot-pill {
+  opacity: 1;
+}
+
+.page-dot[data-page-drop-hover] .page-dot-pill,
+.chalkboard-page-bar[data-page-drop-palette] .page-dot-pill {
+  opacity: 0;
+  transition: none;
+}
+
+.page-dot > svg {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.page-dot:hover,
+.page-dot--active,
+.page-dot--active:hover {
+  color: var(--text);
+}
+
+.page-dot[data-page-drop-hover],
+.page-dot[data-page-drop-hover]:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--accent) 16%, var(--overlay-light));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 36%, transparent);
+}
+
+.chalkboard-page-bar[data-page-drop-palette] .page-dot {
+  min-width: 56px;
+  max-width: 118px;
+  justify-content: flex-start;
+  background: var(--overlay-light);
+}
+
+.chalkboard-page-bar[data-page-drop-palette] .page-dot[data-layout-page-create-target] {
+  min-width: 29px;
+  max-width: 29px;
+  justify-content: center;
+}
+
+.page-dot-label {
+  position: relative;
+  max-width: 0;
+  margin-left: 0;
+  margin-right: 0;
+  opacity: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.page-dot--active .page-dot-label {
+  max-width: 6.5em;
+  margin-left: 5px;
+  margin-right: 2px;
+  opacity: 1;
+}
+
+.chalkboard-page-bar[data-page-drop-palette] .page-dot-label {
+  max-width: 4.8em;
+  margin-left: 5px;
+  margin-right: 2px;
+  opacity: 1;
+}
+
+.page-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 29px;
+  height: 29px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-muted);
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--ease-out),
+              color var(--duration-fast) var(--ease-out);
+}
+
+.page-more:hover,
+.page-more[aria-expanded="true"] {
+  color: var(--text);
+  background: var(--overlay-light);
+}
+
+.chalkboard-page-bar[data-page-drop-palette] .page-more {
+  background: var(--overlay-light);
+}
+
+/* Grid Overview Popover (.chalkboardPageGrid) */
+
+.page-grid {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, calc(100vw - 32px));
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.08);
+  z-index: 80;
+  animation: pageGridReveal 0.18s var(--ease-out);
+}
+
+@keyframes pageGridReveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.page-grid-cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 6px;
+}
+
+.page-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  min-width: 0;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  color: var(--text-muted);
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--ease-out),
+              color var(--duration-fast) var(--ease-out);
+}
+
+.page-cell svg {
+  flex-shrink: 0;
+}
+
+.page-cell:hover {
+  background: var(--bg-card);
+  color: var(--text);
+}
+
+.page-cell[data-dragging] {
+  opacity: 0.55;
+}
+
+.page-grid[data-edit-mode] .page-cell {
+  background: var(--overlay-light);
+}
+
+.page-grid[data-edit-mode] .page-cell:hover {
+  background: var(--bg-card);
+}
+
+.page-cell-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.page-cell-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  border-bottom: 1px solid var(--accent);
+  border-radius: 0;
+  background: none;
+  outline: none;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.page-cell-remove {
+  position: absolute;
+  top: -4px;
+  right: -2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.page-cell-remove:hover {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.page-cell-remove svg {
+  width: 10px;
+  height: 10px;
+}
+
+.page-grid-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.page-grid-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-out),
+              color var(--duration-fast) var(--ease-out);
+}
+
+.page-grid-action:hover,
+.page-grid-action[aria-pressed="true"] {
+  background: var(--accent-light);
+  color: var(--accent);
+}
+
+/* ─── Multi-Page Infinity Chalkboard (Hana Parity) ─────────────────────────── */
+
+.cb-stage {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 7px 7px 7px;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
+
+.cb-split {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.cb-split--row {
+  flex-direction: row;
+}
+
+.cb-split--column {
+  flex-direction: column;
+}
+
+.cb-child {
+  min-width: 0;
+  min-height: 0;
+  flex-basis: 0;
+  display: flex;
+  position: relative;
+}
+
+.cb-sep {
+  position: relative;
+  flex: none;
+  z-index: 20;
+  touch-action: none;
+}
+
+.cb-sep--row {
+  width: 10px;
+  margin-inline: -5px;
+  cursor: col-resize;
+}
+
+.cb-sep--column {
+  height: 10px;
+  margin-block: -5px;
+  cursor: row-resize;
+}
+
+.cb-sep::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.cb-sep--row::after {
+  width: 3px;
+  height: 44px;
+}
+
+.cb-sep--column::after {
+  width: 44px;
+  height: 3px;
+}
+
+.cb-sep:hover::after {
+  opacity: 0.38;
+}
+
+.cb-sep.is-active::after {
+  opacity: 0.62;
+}
+
+.cb-slot {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 3px;
+  display: flex;
+}
+
+.cb-card-shell {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(59, 61, 63, 0.05), 0 1px 2px rgba(59, 61, 63, 0.03);
+}
+
+/* Lifted real card during pointer drag (exact Hana .tileShell[data-lifted]) */
+.cb-card-shell[data-lifted="true"] {
+  transform-origin: center;
+  border-color: color-mix(in srgb, var(--border) 90%, var(--accent) 10%);
+  transition:
+    box-shadow var(--chalkboard-motion-duration-lift-shadow) var(--chalkboard-motion-ease-ios),
+    scale var(--chalkboard-motion-duration-lift-scale) var(--chalkboard-motion-ease-ios);
+}
+
+.cb-card-shell[data-lift-intro="true"] {
+  scale: var(--chalkboard-motion-lift-intro-scale);
+}
+
+.cb-card-head {
+  position: relative;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+  cursor: grab;
+}
+
+.cb-card-head:active {
+  cursor: grabbing;
+}
+
+.cb-grabber {
+  position: absolute;
+  left: 50%;
+  top: 6px;
+  transform: translateX(-50%);
+  width: 25px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  pointer-events: none;
+  transition: width var(--duration-fast) var(--ease-out), background var(--duration-instant) var(--ease-out);
+}
+
+.cb-card-head:hover .cb-grabber {
+  width: 34px;
+  background: rgba(var(--accent-rgb), 0.52);
+}
+
+.cb-card-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Multi-card slot segmented pill tabs (Hana .topCenterTabs) */
+.cb-slot-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: calc(100% - 124px);
+  padding: 2px;
+  border: 1px solid var(--overlay-light);
+  border-radius: 8px;
+  background: var(--overlay-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cb-slot-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.cb-slot-tab {
+  position: relative;
+  height: 22px;
+  padding: 0 10px;
+  max-width: 136px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-radius: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: grab;
+  flex: none;
+  transition: color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+
+.cb-slot-tab:hover {
+  color: var(--text);
+}
+
+.cb-slot-tab--active {
+  color: var(--text);
+  background: var(--bg-card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+/* Quiet Hana action capsule on card head */
+.cb-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin-left: auto;
+  flex: none;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.cb-card-shell:hover .cb-card-actions,
+.cb-card-shell:focus-within .cb-card-actions {
+  opacity: 1;
+}
+
+.cb-card-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.cb-card-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  background: var(--bg-card);
+}
+
+/* Exact Hana .dropIndicator (28px split strips / 18px-inset merge / surface) */
+/* Sits above resting cards and below lifted card (z-index: 70) */
+.cb-drop-indicator {
+  position: fixed;
+  z-index: 55;
+  pointer-events: none;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  border-radius: 12px;
+}
+
+.cb-drop-indicator[data-drop-state="forbidden"] {
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+}
+
+.board-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}

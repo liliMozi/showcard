@@ -10,8 +10,17 @@ func TestShellOutputs(t *testing.T) {
 	if !strings.Contains(mcpHTML, "ui/initialize") || !strings.Contains(mcpHTML, "card_detach") || !strings.Contains(mcpHTML, "card_fork_to_board") {
 		t.Fatalf("MCP app shell missing bridge hooks (card_detach / card_fork_to_board)")
 	}
-	if !strings.Contains(mcpHTML, ">弹出<") || !strings.Contains(mcpHTML, ">收到黑板<") {
-		t.Fatalf("MCP app shell missing 2-button toolbar labels")
+	if !strings.Contains(mcpHTML, `aria-label="弹出为独立窗口"`) || !strings.Contains(mcpHTML, `aria-label="收到黑板"`) {
+		t.Fatalf("MCP app shell missing 2-button icon aria-labels")
+	}
+	if !strings.Contains(mcpHTML, "M21 9V6a2") || !strings.Contains(mcpHTML, "M3 9h18") || !strings.Contains(mcpHTML, "m6 9 6 6 6-6") {
+		t.Fatalf("MCP app shell missing Lucide PictureInPicture2 / PanelsTopLeft / ChevronDown icons")
+	}
+	if strings.Contains(mcpHTML, "⌄") || strings.Contains(mcpHTML, "⌃") {
+		t.Fatalf("MCP app shell must not use raw Unicode fold glyphs")
+	}
+	if !strings.Contains(mcpHTML, "FOLD_THRESHOLD = 900") {
+		t.Fatalf("MCP app shell should default to generous 900px threshold so normal cards show in full")
 	}
 	if strings.Contains(mcpHTML, "https://cdn.") {
 		t.Fatalf("MCP app shell must not depend on external CDN")
@@ -71,8 +80,8 @@ func TestShellOutputs(t *testing.T) {
 		if !strings.Contains(frag, "#sc-viz-") || !strings.Contains(frag, "data-card-state") || !strings.Contains(frag, "--bg-card: #FCFAF5") {
 			t.Fatalf("visualize fragment (%s) missing required Hana tokens or root", tc.name)
 		}
-		if !strings.Contains(frag, "card_detach") || !strings.Contains(frag, "card_fork_to_board") || !strings.Contains(frag, ">弹出<") || !strings.Contains(frag, ">收到黑板<") {
-			t.Fatalf("visualize fragment (%s) missing 2-button actions (弹出 / 收到黑板)", tc.name)
+		if !strings.Contains(frag, "card_detach") || !strings.Contains(frag, "card_fork_to_board") || !strings.Contains(frag, `aria-label="弹出为独立窗口"`) || !strings.Contains(frag, `aria-label="收到黑板"`) || !strings.Contains(frag, "M21 9V6a2") || !strings.Contains(frag, "M3 9h18") {
+			t.Fatalf("visualize fragment (%s) missing Hana icon capsule actions", tc.name)
 		}
 	}
 }

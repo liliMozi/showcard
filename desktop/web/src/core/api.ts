@@ -41,6 +41,9 @@ export interface ShowcardAdapter {
   savePageLayout(pageId: string, root: LayoutNode | null): Promise<BoardDocument>;
   addCardToPage(pageId: string, cardId: string): Promise<BoardDocument>;
   removeCardFromPage(pageId: string, cardId: string): Promise<BoardDocument>;
+  reorderPages(fromIndex: number, toIndex: number): Promise<BoardDocument>;
+  moveCardToPage(cardId: string, fromPageId: string, toPageId: string): Promise<BoardDocument>;
+  createPageWithCard(cardId: string, fromPageId: string, name?: string): Promise<{ board: BoardDocument; page: BoardPage }>;
   // Evergarden Collection piles
   createFolder(name: string, cardIds?: string[]): Promise<BoardDocument>;
   renameFolder(folderId: string, name: string): Promise<BoardDocument>;
@@ -161,6 +164,32 @@ export class LoopbackAdapter implements ShowcardAdapter {
       `/api/board/pages/${encodeURIComponent(pageId)}/cards/${encodeURIComponent(cardId)}`,
     );
     return res.board;
+  }
+
+  async reorderPages(fromIndex: number, toIndex: number): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>("POST", "/api/board/pages/reorder", { fromIndex, toIndex });
+    return res.board;
+  }
+
+  async moveCardToPage(cardId: string, fromPageId: string, toPageId: string): Promise<BoardDocument> {
+    const res = await this.req<{ board: BoardDocument }>("POST", "/api/board/pages/move-card", {
+      cardId,
+      fromPageId,
+      toPageId,
+    });
+    return res.board;
+  }
+
+  async createPageWithCard(
+    cardId: string,
+    fromPageId: string,
+    name = "",
+  ): Promise<{ board: BoardDocument; page: BoardPage }> {
+    return this.req<{ board: BoardDocument; page: BoardPage }>("POST", "/api/board/pages/create-with-card", {
+      cardId,
+      fromPageId,
+      name,
+    });
   }
 
   async createFolder(name: string, cardIds: string[] = []): Promise<BoardDocument> {

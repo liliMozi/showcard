@@ -171,6 +171,63 @@ func (s *Server) handleBoardSub(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		pageID := parts[1]
+		if len(parts) == 2 && r.Method == http.MethodPost {
+			switch pageID {
+			case "reorder":
+				var req struct {
+					FromIndex int `json:"fromIndex"`
+					ToIndex   int `json:"toIndex"`
+				}
+				if err := decodeJSON(r, &req); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				doc, err := s.opts.Board.ReorderPages(req.FromIndex, req.ToIndex)
+				if err != nil {
+					writeBoardErr(w, err)
+					return
+				}
+				s.NotifyBoardChange()
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board": doc})
+				return
+			case "move-card":
+				var req struct {
+					CardID     string `json:"cardId"`
+					FromPageID string `json:"fromPageId"`
+					ToPageID   string `json:"toPageId"`
+				}
+				if err := decodeJSON(r, &req); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				doc, err := s.opts.Board.MoveCardToPage(req.CardID, req.FromPageID, req.ToPageID)
+				if err != nil {
+					writeBoardErr(w, err)
+					return
+				}
+				s.NotifyBoardChange()
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true, "board": doc})
+				return
+			case "create-with-card":
+				var req struct {
+					CardID     string `json:"cardId"`
+					FromPageID string `json:"fromPageId"`
+					Name       string `json:"name"`
+				}
+				if err := decodeJSON(r, &req); err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+					return
+				}
+				p, doc, err := s.opts.Board.CreatePageWithCard(req.CardID, req.FromPageID, req.Name)
+				if err != nil {
+					writeBoardErr(w, err)
+					return
+				}
+				s.NotifyBoardChange()
+				writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "page": p, "board": doc})
+				return
+			}
+		}
 		if len(parts) == 2 {
 			switch r.Method {
 			case http.MethodPatch:

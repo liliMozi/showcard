@@ -12,11 +12,13 @@ import (
 	"syscall"
 
 	"showcard-desktop/internal/control/client"
+	"showcard-desktop/internal/core/board"
 	"showcard-desktop/internal/core/card"
 	"showcard-desktop/internal/core/hosts"
 	"showcard-desktop/internal/core/recipe"
 	"showcard-desktop/internal/core/server"
 	"showcard-desktop/internal/core/settings"
+	"showcard-desktop/internal/webui"
 )
 
 // Run dispatches `showcard-desktop ctl ...` subcommands without initializing mygo GUI.
@@ -173,6 +175,11 @@ func runServe(dataDir, exePath string, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "open settings: %v\n", err)
 		return 1
 	}
+	boardStore, err := board.Open(filepath.Join(dataDir, "board.json"))
+	if err != nil {
+		fmt.Fprintf(stderr, "open board: %v\n", err)
+		return 1
+	}
 	home, _ := os.UserHomeDir()
 	done := make(chan struct{})
 	srv, err := server.Start(server.Options{
@@ -181,6 +188,8 @@ func runServe(dataDir, exePath string, stderr io.Writer) int {
 		Cards:      cards,
 		Recipes:    recipes,
 		Settings:   sets,
+		Board:      boardStore,
+		UIFS:       webui.FS,
 		HostsEnv:   hosts.Env{HomeDir: home, DataDir: dataDir, ExePath: exePath},
 		OnShutdown: func() { close(done) },
 	})

@@ -96,7 +96,28 @@ func TestBoardStoreMultiPageAndCollectionV3(t *testing.T) {
 		t.Fatalf("Open v1: %v", err)
 	}
 	v1Doc := stV1.Get()
-	if v1Doc.Version != 3 || len(v1Doc.Pages) != 1 || !reflect.DeepEqual(collectTreeCardIDs(v1Doc.Pages[0].Root), []string{"a", "b"}) {
+	if v1Doc.Version != 3 || len(v1Doc.Pages) != 1 || v1Doc.Pages[0].Shape != "home" || !reflect.DeepEqual(collectTreeCardIDs(v1Doc.Pages[0].Root), []string{"a", "b"}) {
 		t.Fatalf("v1 migration failed: %+v", v1Doc)
+	}
+
+	// Page shapes, ReorderPages, MoveCardToPage, CreatePageWithCard
+	pageA, doc, err := stV1.CreatePage("研究")
+	if err != nil || pageA.Shape != "circle" {
+		t.Fatalf("CreatePage shape mismatch: %+v err=%v", pageA, err)
+	}
+	pageB, doc, err := stV1.CreatePageWithCard("a", "home", "新页")
+	if err != nil || pageB.Shape != "triangle" || doc.ActivePageID != pageB.ID {
+		t.Fatalf("CreatePageWithCard failed: %+v err=%v", pageB, err)
+	}
+	if !reflect.DeepEqual(collectTreeCardIDs(doc.Pages[0].Root), []string{"b"}) || !reflect.DeepEqual(collectTreeCardIDs(doc.Pages[2].Root), []string{"a"}) {
+		t.Fatalf("card move on CreatePageWithCard failed: %+v", doc.Pages)
+	}
+	doc, err = stV1.MoveCardToPage("a", pageB.ID, pageA.ID)
+	if err != nil || doc.ActivePageID != pageA.ID || !reflect.DeepEqual(collectTreeCardIDs(doc.Pages[1].Root), []string{"a"}) {
+		t.Fatalf("MoveCardToPage failed: %+v err=%v", doc, err)
+	}
+	doc, err = stV1.ReorderPages(2, 1)
+	if err != nil || doc.Pages[1].ID != pageB.ID || doc.Pages[2].ID != pageA.ID {
+		t.Fatalf("ReorderPages failed: %+v err=%v", doc.Pages, err)
 	}
 }

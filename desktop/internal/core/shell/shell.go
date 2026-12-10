@@ -340,38 +340,56 @@ html, body { margin: 0; padding: 0; background: transparent; }
   overflow: hidden;
   transition: max-height 180ms ease;
 }
-.sc-shell.is-folded { max-height: 380px; }
+.sc-shell.is-folded { max-height: 900px; }
 .sc-toolbar {
   position: absolute;
-  top: 10px; right: 12px;
+  top: 8px; right: 8px;
   z-index: 40;
-  display: flex; align-items: center; gap: 6px;
-  opacity: 0.72;
-  transition: opacity 140ms ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--bg-card) 96%, var(--bg) 4%) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-radius: 10px;
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .sc-shell:hover .sc-toolbar,
 .sc-toolbar:focus-within,
-.sc-toolbar.is-detached { opacity: 1; }
-.sc-pill {
+.sc-toolbar[data-active="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .sc-toolbar { opacity: 1; pointer-events: auto; }
+}
+.sc-icon-btn {
   appearance: none;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background-clip: padding-box;
+  background-color: transparent;
   color: var(--text-muted);
-  border-radius: 6px;
-  padding: 4px 10px;
-  font-size: 11.5px;
-  font-family: var(--font-ui);
-  line-height: 1.25;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  outline: none;
+  transition: background-color 100ms ease-out, color 100ms ease-out;
 }
-.sc-pill:hover { border-color: var(--accent); color: var(--accent); }
-.sc-pill:disabled { opacity: 0.6; cursor: default; }
-.sc-pill.is-active {
-  color: var(--accent);
-  background: var(--accent-light);
-  border-color: rgba(var(--accent-rgb), 0.28);
-}
+.sc-icon-btn:hover { background-color: var(--overlay-subtle); color: var(--text); }
+.sc-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.sc-icon-btn:disabled { opacity: 0.45; cursor: default; }
+.sc-icon-btn[data-active="true"] { color: var(--accent); }
+.sc-icon-btn svg { display: block; flex: none; }
 .sc-body { padding: 24px 24px 26px 24px; }
 .sc-body.sc-body--fullbleed { padding: 0; }
 .sc-empty { color: var(--text-muted); font-family: var(--font-ui); font-size: 13px; padding: 20px 24px; }
@@ -392,29 +410,40 @@ html[data-theme="dark"] .sc-fold-fade {
   width: 30px; height: 30px; border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--bg-card); color: var(--text-muted);
-  box-shadow: 0 2px 6px rgba(59,61,63,0.12);
+  box-shadow: 0 2px 6px rgba(59,61,63,0.10);
   cursor: pointer; align-items: center; justify-content: center;
-  font-size: 13px; padding: 0;
+  padding: 0; line-height: 0; outline: none;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.sc-fold-btn svg {
+  display: block;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.sc-fold-btn[data-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 .sc-shell.has-overflow .sc-fold-btn { display: inline-flex; }
 .sc-fold-btn:hover { border-color: var(--accent); color: var(--accent); }
+.sc-fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 </style>
 </head>
 <body>
 <div class="sc-stage">
 <div id="sc-shell" class="sc-shell">
   <div id="sc-toolbar" class="sc-toolbar">
-    <button id="sc-detach-btn" type="button" class="sc-pill" title="弹出为独立窗口">弹出</button>
-    <button id="sc-fork-btn" type="button" class="sc-pill" title="Fork 一个独立实例放到黑板上">收到黑板</button>
+    <button id="sc-detach-btn" type="button" class="sc-icon-btn" title="弹出为独立窗口" aria-label="弹出为独立窗口"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></svg></button>
+    <button id="sc-fork-btn" type="button" class="sc-icon-btn" title="收到黑板" aria-label="收到黑板"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg></button>
   </div>
   <div id="sc-mount" class="sc-body"><div class="sc-empty">正在加载卡片…</div></div>
   <div class="sc-fold-fade" aria-hidden="true"></div>
-  <button id="sc-fold-btn" type="button" class="sc-fold-btn" aria-label="展开或收起卡片">⌄</button>
+  <button id="sc-fold-btn" type="button" class="sc-fold-btn" aria-label="展开或收起卡片" title="展开或收起卡片"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
 </div>
 </div>
 <script>
 (function () {
-  const FOLD_THRESHOLD = 380;
+  const FOLD_THRESHOLD = 900;
+  const FORK_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>';
+  const CHECK_ICON_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
   let nextRpcId = 1;
   const pendingRpc = new Map();
   let currentCard = null;
@@ -477,13 +506,15 @@ html[data-theme="dark"] .sc-fold-fade {
     const hasOverflow = !isSlides && (mountEl.scrollHeight + 4) > FOLD_THRESHOLD;
     shellEl.classList.toggle('has-overflow', hasOverflow);
     shellEl.classList.toggle('is-folded', hasOverflow && !userExpanded);
-    foldBtn.textContent = userExpanded ? '⌃' : '⌄';
+    foldBtn.setAttribute('data-expanded', userExpanded ? 'true' : 'false');
+    foldBtn.setAttribute('aria-expanded', userExpanded ? 'true' : 'false');
     reportSize();
   }
   function updateDetachedUi(isDetached) {
-    toolbarEl.classList.toggle('is-detached', Boolean(isDetached));
-    detachBtn.classList.toggle('is-active', Boolean(isDetached));
-    detachBtn.textContent = isDetached ? '聚焦窗口' : '弹出';
+    toolbarEl.setAttribute('data-active', isDetached ? 'true' : 'false');
+    detachBtn.setAttribute('data-active', isDetached ? 'true' : 'false');
+    detachBtn.title = isDetached ? '聚焦独立窗口' : '弹出为独立窗口';
+    detachBtn.setAttribute('aria-label', detachBtn.title);
   }
   function installCardApi() {
     const listeners = new Set();
@@ -642,15 +673,18 @@ html[data-theme="dark"] .sc-fold-fade {
   forkBtn.addEventListener('click', async () => {
     if (!currentCard || !currentCard.cardId) return;
     forkBtn.disabled = true;
-    const prevText = forkBtn.textContent;
     try {
       const res = await callServerTool('card_fork_to_board', { cardId: currentCard.cardId });
       if (res.ok) {
-        forkBtn.classList.add('is-active');
-        forkBtn.textContent = '已收到黑板';
+        forkBtn.setAttribute('data-active', 'true');
+        toolbarEl.setAttribute('data-active', 'true');
+        forkBtn.innerHTML = CHECK_ICON_SVG;
+        forkBtn.title = '已收到黑板';
         setTimeout(() => {
-          forkBtn.classList.remove('is-active');
-          forkBtn.textContent = prevText;
+          forkBtn.removeAttribute('data-active');
+          if (!currentCard || !currentCard.detached) toolbarEl.removeAttribute('data-active');
+          forkBtn.innerHTML = FORK_ICON_SVG;
+          forkBtn.title = '收到黑板';
         }, 1600);
       }
     } finally { forkBtn.disabled = false; }
@@ -1150,32 +1184,53 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
 ` + selector + ` * { box-sizing: border-box; }
 ` + selector + ` .sc-viz-actions {
   position: absolute;
-  top: 10px;
-  right: 10px;
+  top: 8px;
+  right: 8px;
   z-index: 20;
   display: none;
   align-items: center;
-  gap: 6px;
+  gap: 0;
+  background-color: color-mix(in srgb, color-mix(in srgb, var(--bg-card) 96%, var(--bg) 4%) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border-radius: 10px;
+  box-shadow: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+` + selector + `:hover .sc-viz-actions,
+` + selector + ` .sc-viz-actions:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  ` + selector + ` .sc-viz-actions { opacity: 1; pointer-events: auto; }
 }
 ` + selector + ` .sc-viz-btn {
-  display: inline-flex;
+  appearance: none;
+  display: flex;
   align-items: center;
-  gap: 4px;
-  height: 26px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0;
+  border: 3px solid transparent;
+  border-radius: 8px;
+  background-clip: padding-box;
+  background-color: transparent;
   color: var(--text-muted);
-  font-family: var(--font-ui);
-  font-size: 11.5px;
   cursor: pointer;
+  outline: none;
+  transition: background-color 100ms ease-out, color 100ms ease-out;
 }
 ` + selector + ` .sc-viz-btn:hover {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--bg-card);
+  color: var(--text);
+  background-color: var(--overlay-subtle);
 }
+` + selector + ` .sc-viz-btn svg { display: block; flex: none; }
 ` + selector + ` .sc-doc { padding: 20px 22px; line-height: 1.65; font-size: 14px; }
 ` + selector + ` .sc-doc h1 { font-family: var(--font-serif); font-size: 24px; margin: 0 0 10px 0; }
 ` + selector + ` .sc-doc table { width: 100%; border-collapse: collapse; font-size: 13.5px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
@@ -1189,8 +1244,8 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
 
 	out.WriteString(`<div id="` + html.EscapeString(rootID) + `" class="sc-viz-root" data-card-sizing="content">`)
 	out.WriteString(`<div class="sc-viz-actions" id="` + html.EscapeString(rootID) + `-actions">`)
-	out.WriteString(`<button type="button" class="sc-viz-btn" id="` + html.EscapeString(rootID) + `-detach" title="弹出为独立窗口">弹出</button>`)
-	out.WriteString(`<button type="button" class="sc-viz-btn" id="` + html.EscapeString(rootID) + `-fork" title="Fork 一个独立实例放到黑板上">收到黑板</button>`)
+	out.WriteString(`<button type="button" class="sc-viz-btn" id="` + html.EscapeString(rootID) + `-detach" title="弹出为独立窗口" aria-label="弹出为独立窗口"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></svg></button>`)
+	out.WriteString(`<button type="button" class="sc-viz-btn" id="` + html.EscapeString(rootID) + `-fork" title="收到黑板" aria-label="收到黑板"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg></button>`)
 	out.WriteString(`</div>`)
 	if manifestJSON != "" {
 		out.WriteString(`<script type="application/json" data-card-manifest>` + manifestJSON + `</script>`)

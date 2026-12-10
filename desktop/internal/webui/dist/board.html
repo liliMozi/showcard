@@ -28,7 +28,7 @@
 <body>
   <div class="app-shell">
     <header class="titlebar">
-      <nav class="page-nav" id="page-nav" aria-label="黑板页面"></nav>
+      <div class="chalkboard-page-bar" id="page-nav" data-page-switcher data-page-navigator-placement="titlebar" aria-label="黑板页面"></div>
       <div class="titlebar-actions">
         <button class="chrome-btn" id="btn-collection" type="button" title="收藏陈列" aria-label="收藏陈列" aria-pressed="false"></button>
         <button class="chrome-btn" id="btn-open-store" type="button" title="配方商店与接入" aria-label="配方商店与接入"></button>
@@ -38,7 +38,6 @@
   </div>
   <div id="focus-slot"></div>
   <div class="cb-drop-indicator" id="drop-indicator" hidden></div>
-  <div class="cb-drag-ghost" id="drag-ghost" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/ui/board.js"></script>
 </body>

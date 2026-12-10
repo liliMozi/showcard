@@ -16,26 +16,46 @@ import {
   type CardSummary,
 } from "../core/board-model";
 import {
+  chalkboardFlipDurationForDistance,
+  chalkboardLiftReturnDurationForDistance,
+  chalkboardReorderDurationForDistance,
+  readChalkboardMotionTokens,
+} from "../core/chalkboard-motion";
+import {
+  CENTER_VERTICAL_ANCHOR,
+  centerHalf,
   dropIndicatorRect,
+  findNodeParent,
+  placeCardOnCanvasEdge,
   placeCardOnTarget,
+  reorderContainerChild,
   resetSplitWeights,
   setSlotActiveCard,
+  surfaceOuterEdgeMatch,
+  targetZoneAtPoint,
   updateSplitWeights,
-  zoneForPointInRect,
+  type DropEdge,
   type DropZone,
   type LayoutNode,
+  type LayoutRect,
   type SlotNode,
   type SplitNode,
 } from "../core/chalkboard-tree";
+import {
+  createDragPointerSmoother,
+  formatDragPx,
+  type DragPointerSmoother,
+} from "../core/drag-pointer-smoother";
 import {
   boardAddIcon,
   chevronDownIcon,
   closeIcon,
   collectionIcon,
-  homeIcon,
   layersEmptyIcon,
+  moreEllipsisIcon,
+  pageShapeIcon,
+  pictureInPicture2Icon,
   plusIcon,
-  popOutIcon,
   putAwayIcon,
   starCheckIcon,
   starIcon,
@@ -61,11 +81,17 @@ const btnCollection = document.getElementById("btn-collection") as HTMLButtonEle
 const btnOpenStore = document.getElementById("btn-open-store") as HTMLButtonElement;
 const focusSlot = document.getElementById("focus-slot") as HTMLElement;
 const dropIndicatorEl = document.getElementById("drop-indicator") as HTMLElement;
-const dragGhostEl = document.getElementById("drag-ghost") as HTMLElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
 
 btnCollection.innerHTML = collectionIcon();
 btnOpenStore.innerHTML = storeIcon();
+
+const LIFT_THRESHOLD_PX = 4;
+const PAGE_PALETTE_PROXIMITY_PX = 88;
+const STICKY_YIELD_MARGIN_PX = 400;
+const PAGE_CREATE_TARGET_ID = "__page-create__";
+const LIFTED_CARD_SHADOW =
+  "var(--chalkboard-lifted-card-shadow, 0 14px 36px rgba(0, 0, 0, 0.12), 0 3px 10px rgba(0, 0, 0, 0.055))";
 
 let snapshot: BoardSnapshot | null = null;
 let viewMode: ViewMode = "chalkboard";
@@ -73,6 +99,12 @@ let draggingCollectionCardId: string | null = null;
 let focusCardId: string | null = null;
 let focusCleanup: (() => void) | null = null;
 let toastTimer = 0;
+
+let pageGridOpen = false;
+let pageGridEditMode = false;
+let pageGridRenamingId: string | null = null;
+let pageDropPaletteExpanded = false;
+let pageDropHoverId: string | null = null;
 
 let isInteracting = false;
 let pendingRefresh = false;
@@ -86,6 +118,10 @@ function showToast(msg: string): void {
   toastTimer = window.setTimeout(() => {
     toastEl.removeAttribute("data-open");
   }, 1900);
+}
+
+function prefersReducedMotion(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function setInteracting(active: boolean): void {
@@ -124,46 +160,312 @@ function renderAll(): void {
   }
 }
 
-/* ─── Top-Center Hana PageNavigator ────────────────────────────────────────── */
+/* ─── Exact Hana PageNavigator (PageNavigator.tsx + NavigationMotion) ──────── */
+
+interface NavFlipSnapshot {
+  rects: Map<string, DOMRect>;
+  widths: Map<string, number>;
+  prevActiveId: string;
+}
+
+function capturePageNavSnapshot(): NavFlipSnapshot | null {
+  if (pageDropPaletteExpanded || prefersReducedMotion() || !snapshot) return null;
+  const rects = new Map<string, DOMRect>();
+  const widths = new Map<string, number>();
+  pageNavEl.querySelectorAll<HTMLElement>("[data-page-nav-flip]").forEach((el) => {
+    const key = el.dataset.pageNavFlip;
+    if (key) rects.set(key, el.getBoundingClientRect());
+  });
+  pageNavEl.querySelectorAll<HTMLElement>("[data-page-dot]").forEach((el) => {
+    const id = el.dataset.pageDot;
+    if (id) widths.set(id, el.getBoundingClientRect().width);
+  });
+  return { rects, widths, prevActiveId: snapshot.board.activePageId };
+}
+
+function playPageNavMotion(prev: NavFlipSnapshot | null, nextActiveId: string): void {
+  if (!prev || prev.prevActiveId === nextActiveId || pageDropPaletteExpanded || prefersReducedMotion()) return;
+  const duration = 150;
+  const easing = "cubic-bezier(0.16, 1, 0.3, 1)";
+
+  pageNavEl.querySelectorAll<HTMLElement>("[data-page-nav-flip]").forEach((el) => {
+    const key = el.dataset.pageNavFlip;
+    if (!key) return;
+    const oldRect = prev.rects.get(key);
+    if (!oldRect) return;
+    const nextRect = el.getBoundingClientRect();
+    const dx = oldRect.left - nextRect.left;
+    if (Math.abs(dx) < 0.5 || typeof el.animate !== "function") return;
+    el.animate([{ transform: `translateX(${dx}px)` }, { transform: "translateX(0)" }], { duration, easing });
+  });
+
+  pageNavEl.querySelectorAll<HTMLElement>("[data-page-dot]").forEach((btn) => {
+    const id = btn.dataset.pageDot;
+    if (!id) return;
+    const oldW = prev.widths.get(id);
+    const pill = btn.querySelector<HTMLElement>("[data-page-dot-pill]");
+    const label = btn.querySelector<HTMLElement>("[data-page-dot-label]");
+    const newW = btn.getBoundingClientRect().width;
+    if (oldW !== undefined && pill && Math.abs(oldW - newW) > 0.5 && typeof pill.animate === "function") {
+      const maxW = Math.max(oldW, newW);
+      pill.style.width = `${maxW}px`;
+      pill.style.right = "auto";
+      const anim = pill.animate(
+        [
+          { clipPath: `inset(0 ${maxW - oldW}px 0 0 round 7px)` },
+          { clipPath: `inset(0 ${maxW - newW}px 0 0 round 7px)` },
+        ],
+        { duration, easing },
+      );
+      anim.onfinish = anim.oncancel = () => {
+        pill.style.removeProperty("width");
+        pill.style.removeProperty("right");
+      };
+    }
+    if (label && id === nextActiveId && prev.widths.has(id) && typeof label.animate === "function") {
+      label.animate(
+        [
+          { clipPath: "inset(0 100% 0 0)", opacity: 0, transform: "translateX(-5px)" },
+          { clipPath: "inset(0 0 0 0)", opacity: 1, transform: "translateX(0)" },
+        ],
+        { duration, easing },
+      );
+    }
+  });
+}
+
+function setPageDropPaletteUI(expanded: boolean, hoverId: string | null): void {
+  const changed = pageDropPaletteExpanded !== expanded || pageDropHoverId !== hoverId;
+  pageDropPaletteExpanded = expanded;
+  pageDropHoverId = hoverId;
+  if (!changed) return;
+
+  if (expanded) {
+    pageNavEl.setAttribute("data-page-drop-palette", "");
+  } else {
+    pageNavEl.removeAttribute("data-page-drop-palette");
+  }
+
+  // Ensure create-target (+) dot exists iff expanded
+  const itemsEl = pageNavEl.querySelector<HTMLElement>(".page-nav-items");
+  if (itemsEl) {
+    let createBtn = itemsEl.querySelector<HTMLElement>("[data-layout-page-create-target]");
+    if (expanded && !createBtn) {
+      createBtn = document.createElement("button");
+      createBtn.type = "button";
+      createBtn.className = "page-dot";
+      createBtn.setAttribute("data-layout-page-create-target", "");
+      createBtn.setAttribute("aria-label", "新建页面并放入卡片");
+      createBtn.innerHTML = plusIcon();
+      itemsEl.appendChild(createBtn);
+    } else if (!expanded && createBtn) {
+      createBtn.remove();
+    }
+  }
+
+  pageNavEl.querySelectorAll<HTMLElement>("[data-layout-page-drop-target]").forEach((el) => {
+    const pid = el.dataset.layoutPageDropTarget;
+    if (pid && pid === hoverId) el.setAttribute("data-page-drop-hover", "");
+    else el.removeAttribute("data-page-drop-hover");
+  });
+  const createEl = pageNavEl.querySelector<HTMLElement>("[data-layout-page-create-target]");
+  if (createEl) {
+    if (hoverId === PAGE_CREATE_TARGET_ID) createEl.setAttribute("data-page-drop-hover", "");
+    else createEl.removeAttribute("data-page-drop-hover");
+  }
+}
 
 function renderPageNav(): void {
   pageNavEl.innerHTML = "";
   if (!snapshot) return;
 
+  if (pageDropPaletteExpanded) pageNavEl.setAttribute("data-page-drop-palette", "");
+  else pageNavEl.removeAttribute("data-page-drop-palette");
+
   const { pages, activePageId } = snapshot.board;
-  const canDelete = pages.length > 1;
+
+  const track = document.createElement("div");
+  track.className = "page-nav-track";
+  track.setAttribute("data-page-navigation-track", "");
+
+  const items = document.createElement("div");
+  items.className = "page-nav-items";
 
   for (const page of pages) {
     const isActive = viewMode === "chalkboard" && page.id === activePageId;
-    const tab = document.createElement("div");
-    tab.className = `page-tab${isActive ? " page-tab--active" : ""}`;
-    tab.setAttribute("role", "button");
-    tab.tabIndex = 0;
-    tab.dataset.pageId = page.id;
+    const shape = page.shape || (page.id === "home" ? "home" : "circle");
 
-    if (page.id === "home") {
-      const iconWrap = document.createElement("span");
-      iconWrap.innerHTML = homeIcon();
-      iconWrap.style.display = "inline-flex";
-      tab.appendChild(iconWrap);
-    }
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.className = `page-dot${isActive ? " page-dot--active" : ""}`;
+    dot.setAttribute("data-page-dot", page.id);
+    dot.setAttribute("data-page-nav-flip", `page:${page.id}`);
+    dot.setAttribute("data-layout-page-drop-target", page.id);
+    if (isActive) dot.setAttribute("data-active", "");
+    if (pageDropHoverId === page.id) dot.setAttribute("data-page-drop-hover", "");
+    dot.title = page.name;
+    dot.setAttribute("aria-label", page.name);
+
+    const pill = document.createElement("span");
+    pill.className = "page-dot-pill";
+    pill.setAttribute("data-page-dot-pill", "");
+    pill.setAttribute("aria-hidden", "true");
+
+    const iconHost = document.createElement("span");
+    iconHost.style.display = "inline-flex";
+    iconHost.style.position = "relative";
+    iconHost.innerHTML = pageShapeIcon(shape, 17);
 
     const label = document.createElement("span");
-    label.className = "page-tab-label";
+    label.className = "page-dot-label";
+    label.setAttribute("data-page-dot-label", "");
     label.textContent = page.name;
-    label.addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      startInlinePageRename(page, label);
-    });
-    tab.appendChild(label);
 
-    if (canDelete) {
-      const closeBtn = document.createElement("button");
-      closeBtn.type = "button";
-      closeBtn.className = "page-tab-close";
-      closeBtn.title = "删除页面";
-      closeBtn.innerHTML = closeIcon();
-      closeBtn.addEventListener("click", async (e) => {
+    dot.append(pill, iconHost, label);
+
+    dot.addEventListener("click", async () => {
+      const navSnap = capturePageNavSnapshot();
+      viewMode = "chalkboard";
+      pageGridOpen = false;
+      if (snapshot && snapshot.board.activePageId === page.id) {
+        renderAll();
+        return;
+      }
+      if (snapshot) snapshot.board.activePageId = page.id;
+      renderAll();
+      playPageNavMotion(navSnap, page.id);
+      try {
+        suppressSSERefreshUntil = Date.now() + 350;
+        const board = await adapter.setActivePage(page.id);
+        if (snapshot) snapshot.board = board;
+      } catch (err) {
+        showToast(String(err));
+      }
+    });
+
+    items.appendChild(dot);
+  }
+
+  if (pageDropPaletteExpanded) {
+    const createDot = document.createElement("button");
+    createDot.type = "button";
+    createDot.className = "page-dot";
+    createDot.setAttribute("data-layout-page-create-target", "");
+    if (pageDropHoverId === PAGE_CREATE_TARGET_ID) createDot.setAttribute("data-page-drop-hover", "");
+    createDot.setAttribute("aria-label", "新建页面并放入卡片");
+    createDot.innerHTML = plusIcon();
+    items.appendChild(createDot);
+  }
+
+  track.appendChild(items);
+  pageNavEl.appendChild(track);
+
+  // Trailing ... (MoreMenuIcon) opening exact Hana PageGrid popover
+  const moreBtn = document.createElement("button");
+  moreBtn.type = "button";
+  moreBtn.className = "page-more";
+  moreBtn.title = "页面管理";
+  moreBtn.setAttribute("aria-label", "页面管理");
+  moreBtn.setAttribute("aria-expanded", pageGridOpen ? "true" : "false");
+  moreBtn.setAttribute("data-page-manager-trigger", "");
+  moreBtn.setAttribute("data-page-nav-flip", "manager");
+  moreBtn.innerHTML = moreEllipsisIcon(16);
+  moreBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    pageGridOpen = !pageGridOpen;
+    if (!pageGridOpen) {
+      pageGridEditMode = false;
+      pageGridRenamingId = null;
+    }
+    renderPageNav();
+  });
+  pageNavEl.appendChild(moreBtn);
+
+  if (pageGridOpen) {
+    pageNavEl.appendChild(renderPageGridPopover(pages, activePageId));
+  }
+}
+
+function renderPageGridPopover(pages: readonly BoardPage[], activePageId: string): HTMLElement {
+  const grid = document.createElement("div");
+  grid.className = "page-grid";
+  grid.setAttribute("data-page-grid", "");
+  if (pageGridEditMode) grid.setAttribute("data-edit-mode", "");
+
+  const cells = document.createElement("div");
+  cells.className = "page-grid-cells";
+
+  const canRemove = (p: BoardPage) => pages.length > 1 && p.id !== "home";
+
+  for (const page of pages) {
+    const shape = page.shape || (page.id === "home" ? "home" : "circle");
+    const cell = document.createElement("div");
+    cell.className = "page-cell";
+    cell.setAttribute("role", "button");
+    cell.tabIndex = 0;
+    cell.setAttribute("data-page-cell", page.id);
+    if (page.id === activePageId) cell.setAttribute("data-active", "");
+    cell.title = page.name;
+
+    const iconWrap = document.createElement("span");
+    iconWrap.style.display = "inline-flex";
+    iconWrap.innerHTML = pageShapeIcon(shape, 14);
+    cell.appendChild(iconWrap);
+
+    if (pageGridRenamingId === page.id) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "page-cell-input";
+      input.value = page.name;
+      let done = false;
+      const commit = async (save: boolean) => {
+        if (done) return;
+        done = true;
+        const nextName = input.value.trim();
+        pageGridRenamingId = null;
+        if (save && nextName && nextName !== page.name) {
+          try {
+            const board = await adapter.renamePage(page.id, nextName);
+            if (snapshot) snapshot.board = board;
+          } catch (err) {
+            showToast(String(err));
+          }
+        }
+        renderPageNav();
+      };
+      input.addEventListener("blur", () => void commit(true));
+      input.addEventListener("click", (e) => e.stopPropagation());
+      input.addEventListener("dblclick", (e) => e.stopPropagation());
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void commit(true);
+        } else if (e.key === "Escape") {
+          e.stopPropagation();
+          void commit(false);
+        }
+      });
+      cell.appendChild(input);
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+    } else {
+      const label = document.createElement("span");
+      label.className = "page-cell-label";
+      label.textContent = page.name;
+      cell.appendChild(label);
+    }
+
+    if (pageGridEditMode && canRemove(page)) {
+      const rem = document.createElement("button");
+      rem.type = "button";
+      rem.className = "page-cell-remove";
+      rem.setAttribute("data-page-remove", "");
+      rem.title = "删除页面";
+      rem.setAttribute("aria-label", "删除页面");
+      rem.innerHTML = closeIcon();
+      rem.addEventListener("click", async (e) => {
         e.stopPropagation();
         try {
           const board = await adapter.deletePage(page.id);
@@ -173,37 +475,99 @@ function renderPageNav(): void {
           showToast(String(err));
         }
       });
-      tab.appendChild(closeBtn);
+      cell.appendChild(rem);
     }
 
-    tab.addEventListener("click", async () => {
+    // Pointer-drag cell reorder inside PageGrid (matching PageNavigator.tsx onCellPointerDown)
+    let didDrag = false;
+    cell.addEventListener("pointerdown", (down) => {
+      if (down.button !== 0) return;
+      const target = down.target as HTMLElement | null;
+      if (target?.closest("[data-page-remove], input")) return;
+      didDrag = false;
+      const startX = down.clientX;
+      const startY = down.clientY;
+      let active = false;
+
+      const onMove = async (move: PointerEvent) => {
+        if (!active) {
+          if (Math.hypot(move.clientX - startX, move.clientY - startY) <= 4) return;
+          active = true;
+          didDrag = true;
+          cell.setAttribute("data-dragging", "");
+        }
+        const cellEls = Array.from(cells.querySelectorAll<HTMLElement>("[data-page-cell]"));
+        const targetEl = cellEls.find((el) => {
+          const r = el.getBoundingClientRect();
+          return move.clientX >= r.left && move.clientX <= r.right && move.clientY >= r.top && move.clientY <= r.bottom;
+        });
+        if (!targetEl || !snapshot) return;
+        const targetId = targetEl.dataset.pageCell;
+        if (!targetId || targetId === page.id) return;
+        const fromIdx = snapshot.board.pages.findIndex((p) => p.id === page.id);
+        const toIdx = snapshot.board.pages.findIndex((p) => p.id === targetId);
+        if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+          try {
+            const board = await adapter.reorderPages(fromIdx, toIdx);
+            if (snapshot) snapshot.board = board;
+            renderPageNav();
+          } catch {
+            // ignore concurrent reorder
+          }
+        }
+      };
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        cell.removeAttribute("data-dragging");
+        setTimeout(() => {
+          didDrag = false;
+        }, 0);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    });
+
+    cell.addEventListener("click", async () => {
+      if (didDrag || pageGridEditMode || pageGridRenamingId === page.id) return;
+      const navSnap = capturePageNavSnapshot();
       viewMode = "chalkboard";
-      if (snapshot && snapshot.board.activePageId === page.id) {
-        renderAll();
-        return;
-      }
+      if (snapshot) snapshot.board.activePageId = page.id;
+      pageGridOpen = false;
+      renderAll();
+      playPageNavMotion(navSnap, page.id);
       try {
+        suppressSSERefreshUntil = Date.now() + 350;
         const board = await adapter.setActivePage(page.id);
         if (snapshot) snapshot.board = board;
-        renderAll();
       } catch (err) {
         showToast(String(err));
       }
     });
 
-    pageNavEl.appendChild(tab);
+    cell.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      if (didDrag) return;
+      pageGridRenamingId = page.id;
+      renderPageNav();
+    });
+
+    cells.appendChild(cell);
   }
+
+  const bar = document.createElement("div");
+  bar.className = "page-grid-bar";
+  bar.setAttribute("data-page-grid-actions", "");
 
   const addBtn = document.createElement("button");
   addBtn.type = "button";
-  addBtn.className = "page-tab page-tab-add";
-  addBtn.title = "新建页面";
-  addBtn.setAttribute("aria-label", "新建页面");
-  addBtn.innerHTML = plusIcon();
+  addBtn.className = "page-grid-action";
+  addBtn.setAttribute("data-page-grid-add", "");
+  addBtn.innerHTML = `${plusIcon()}<span>新建页面</span>`;
   addBtn.addEventListener("click", async () => {
     try {
       const nextNum = (snapshot?.board.pages.length ?? 1) + 1;
-      const res = await adapter.createPage(`第 ${nextNum} 页`);
+      const res = await adapter.createPage(`页面 ${nextNum}`);
       viewMode = "chalkboard";
       if (snapshot) snapshot.board = res.board;
       renderAll();
@@ -211,44 +575,218 @@ function renderPageNav(): void {
       showToast(String(err));
     }
   });
-  pageNavEl.appendChild(addBtn);
+
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "page-grid-action";
+  editBtn.setAttribute("data-page-grid-edit", "");
+  editBtn.setAttribute("aria-pressed", pageGridEditMode ? "true" : "false");
+  editBtn.textContent = pageGridEditMode ? "完成" : "编辑";
+  editBtn.addEventListener("click", () => {
+    pageGridEditMode = !pageGridEditMode;
+    renderPageNav();
+  });
+
+  bar.append(addBtn, editBtn);
+  grid.append(cells, bar);
+  return grid;
 }
 
-function startInlinePageRename(page: BoardPage, labelEl: HTMLElement): void {
-  const input = document.createElement("input");
-  input.type = "text";
-  input.className = "page-tab-input";
-  input.value = page.name;
-  labelEl.replaceWith(input);
-  input.focus();
-  input.select();
+/* ─── Exact Hana Chalkboard Avoidance, Lift & FLIP Engine ──────────────────── */
 
-  let committed = false;
-  const finish = async (save: boolean) => {
-    if (committed) return;
-    committed = true;
-    const next = input.value.trim();
-    if (save && next && next !== page.name) {
-      try {
-        const board = await adapter.renamePage(page.id, next);
-        if (snapshot) snapshot.board = board;
-      } catch (err) {
-        showToast(String(err));
-      }
-    }
-    renderPageNav();
-  };
+interface FrozenSlot {
+  el: HTMLElement;
+  childId: string;
+  start: number;
+  size: number;
+  crossStart: number;
+  crossSize: number;
+}
 
-  input.addEventListener("blur", () => void finish(true));
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      void finish(true);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      void finish(false);
+interface FrozenContainer {
+  nodeId: string;
+  horizontal: boolean;
+  slots: FrozenSlot[];
+}
+
+function captureFrozenContainer(splitId: string, childOrder: readonly string[]): FrozenContainer | null {
+  const group = mainStageEl.querySelector<HTMLElement>(`[data-layout-node-id="${CSS.escape(splitId)}"]`);
+  if (!group) return null;
+  const horizontal = group.dataset.layoutOrientation !== "column";
+  const slots: FrozenSlot[] = [];
+  for (const childId of childOrder) {
+    const el = mainStageEl.querySelector<HTMLElement>(
+      `[data-layout-panel-node-id="${CSS.escape(splitId)}"][data-layout-panel-child-id="${CSS.escape(childId)}"]`,
+    );
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    slots.push({
+      el,
+      childId,
+      start: horizontal ? rect.left : rect.top,
+      size: horizontal ? rect.width : rect.height,
+      crossStart: horizontal ? rect.top : rect.left,
+      crossSize: horizontal ? rect.height : rect.width,
+    });
+  }
+  return slots.length > 0 ? { nodeId: splitId, horizontal, slots } : null;
+}
+
+function frozenInsertionIndex(fc: FrozenContainer, fromIndex: number, x: number, y: number): number | null {
+  const p = fc.horizontal ? x : y;
+  let raw = fc.slots.length;
+  for (let i = 0; i < fc.slots.length; i++) {
+    const s = fc.slots[i];
+    if (p < s.start + s.size / 2) {
+      raw = i;
+      break;
     }
+  }
+  if (raw === fromIndex || raw === fromIndex + 1) return null;
+  return raw > fromIndex ? raw - 1 : raw;
+}
+
+function frozenCenterSlotIndex(fc: FrozenContainer, x: number, y: number): number {
+  for (let i = 0; i < fc.slots.length; i++) {
+    const s = fc.slots[i];
+    const rect = fc.horizontal
+      ? { left: s.start, top: s.crossStart, width: s.size, height: s.crossSize }
+      : { left: s.crossStart, top: s.start, width: s.crossSize, height: s.size };
+    if (
+      Math.abs(x - (rect.left + rect.width / 2)) <= centerHalf(rect.width) &&
+      Math.abs(y - (rect.top + rect.height * CENTER_VERTICAL_ANCHOR)) <= centerHalf(rect.height)
+    ) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function frozenCrossEdgeSlotIndex(fc: FrozenContainer, x: number, y: number): number {
+  const main = fc.horizontal ? x : y;
+  const cross = fc.horizontal ? y : x;
+  for (let i = 0; i < fc.slots.length; i++) {
+    const s = fc.slots[i];
+    if (main < s.start || main > s.start + s.size) continue;
+    if (cross < s.crossStart || cross > s.crossStart + s.crossSize) continue;
+    const crossInset = Math.min(s.crossSize * 0.3, 48);
+    if (cross < s.crossStart + crossInset || cross > s.crossStart + s.crossSize - crossInset) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function frozenCrossEdgeZone(fc: FrozenContainer, slotIndex: number, x: number, y: number): DropEdge {
+  const s = fc.slots[slotIndex];
+  const cross = fc.horizontal ? y : x;
+  const nearStart = cross < s.crossStart + s.crossSize / 2;
+  if (fc.horizontal) return nearStart ? "top" : "bottom";
+  return nearStart ? "left" : "right";
+}
+
+function frozenPhysicalRect(fc: FrozenContainer, slotIndex: number): LayoutRect {
+  const s = fc.slots[slotIndex];
+  return fc.horizontal
+    ? { left: s.start, top: s.crossStart, width: s.size, height: s.crossSize }
+    : { left: s.crossStart, top: s.start, width: s.crossSize, height: s.size };
+}
+
+function captureCardFlipRects(): Map<string, DOMRect> {
+  const rects = new Map<string, DOMRect>();
+  mainStageEl.querySelectorAll<HTMLElement>(".cb-card-shell[data-card-id]").forEach((el) => {
+    const id = el.dataset.cardId;
+    if (!id) return;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) rects.set(id, r);
   });
+  return rects;
+}
+
+function playCardFlipTransitions(oldRects: Map<string, DOMRect>): void {
+  if (prefersReducedMotion() || oldRects.size === 0) return;
+  const motion = readChalkboardMotionTokens();
+  mainStageEl.querySelectorAll<HTMLElement>(".cb-card-shell[data-card-id]").forEach((el) => {
+    const id = el.dataset.cardId;
+    if (!id || typeof el.animate !== "function") return;
+    const oldRect = oldRects.get(id);
+    if (!oldRect) return;
+    const next = el.getBoundingClientRect();
+    if (next.width === 0 || next.height === 0) return;
+    const dx = oldRect.left - next.left;
+    const dy = oldRect.top - next.top;
+    const sx = oldRect.width / next.width;
+    const sy = oldRect.height / next.height;
+    const moved = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
+    const resized = Math.abs(sx - 1) > 0.005 || Math.abs(sy - 1) > 0.005;
+    if (!moved && !resized) return;
+    const dist = Math.max(
+      Math.hypot(dx, dy),
+      Math.hypot(oldRect.left + oldRect.width / 2 - (next.left + next.width / 2), oldRect.top + oldRect.height / 2 - (next.top + next.height / 2)),
+    );
+    const duration = moved ? chalkboardFlipDurationForDistance(dist, motion) : motion.flipResizeMs;
+    el.animate(
+      [
+        { transformOrigin: "top left", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+        { transformOrigin: "top left", transform: "none" },
+      ],
+      { duration, easing: motion.returnEaseCss },
+    );
+  });
+}
+
+function showDropIndicator(rect: LayoutRect, zone: DropZone, mode: "split" | "merge" | "surface"): void {
+  dropIndicatorEl.style.left = `${rect.left}px`;
+  dropIndicatorEl.style.top = `${rect.top}px`;
+  dropIndicatorEl.style.width = `${rect.width}px`;
+  dropIndicatorEl.style.height = `${rect.height}px`;
+  dropIndicatorEl.setAttribute("data-edge", zone);
+  dropIndicatorEl.setAttribute("data-drop-mode", mode);
+  dropIndicatorEl.setAttribute("data-drop-state", "allowed");
+  dropIndicatorEl.hidden = false;
+}
+
+function hideDropIndicator(): void {
+  dropIndicatorEl.hidden = true;
+}
+
+function clearLiftStyles(shellEl: HTMLElement): void {
+  const s = shellEl.style;
+  s.position = "";
+  s.left = "";
+  s.top = "";
+  s.width = "";
+  s.height = "";
+  s.margin = "";
+  s.zIndex = "";
+  s.pointerEvents = "";
+  s.willChange = "";
+  s.transition = "";
+  s.boxShadow = "";
+  s.transform = "";
+  shellEl.removeAttribute("data-lifted");
+  shellEl.removeAttribute("data-lift-intro");
+  document.body.style.cursor = "";
+}
+
+function returnLiftToOrigin(shellEl: HTMLElement, offset: { x: number; y: number }): void {
+  shellEl.removeAttribute("data-lift-intro");
+  document.body.style.cursor = "";
+  const transform = shellEl.style.transform || "none";
+  if (transform === "none" || typeof shellEl.animate !== "function" || prefersReducedMotion()) {
+    clearLiftStyles(shellEl);
+    return;
+  }
+  const motion = readChalkboardMotionTokens();
+  const duration = chalkboardLiftReturnDurationForDistance(Math.hypot(offset.x, offset.y), motion);
+  const anim = shellEl.animate(
+    [
+      { transform, boxShadow: shellEl.style.boxShadow || LIFTED_CARD_SHADOW },
+      { transform: "none", boxShadow: "0 0 0 rgba(0, 0, 0, 0)" },
+    ],
+    { duration, easing: motion.returnEaseCss, fill: "forwards" },
+  );
+  anim.onfinish = anim.oncancel = () => clearLiftStyles(shellEl);
 }
 
 /* ─── Mode A: Multi-Page Live Infinity Chalkboard ──────────────────────────── */
@@ -299,6 +837,7 @@ function renderChalkboardView(): void {
 
   const stage = document.createElement("div");
   stage.className = "cb-stage";
+  stage.setAttribute("data-chalkboard-canvas", "");
   stage.appendChild(renderLayoutNode(activePage, activePage.root, byId));
   mainStageEl.appendChild(stage);
 }
@@ -323,6 +862,8 @@ function renderSplitNode(
   const el = document.createElement("div");
   el.className = `cb-split ${isRow ? "cb-split--row" : "cb-split--column"}`;
   el.dataset.splitId = split.id;
+  el.setAttribute("data-layout-node-id", split.id);
+  el.setAttribute("data-layout-orientation", split.kind);
 
   const weights = split.children.map((_, idx) => {
     const w = split.weights?.[idx];
@@ -332,10 +873,13 @@ function renderSplitNode(
   const childEls: HTMLElement[] = [];
 
   for (let i = 0; i < split.children.length; i++) {
+    const childNode = split.children[i];
     const childWrap = document.createElement("div");
     childWrap.className = "cb-child";
     childWrap.style.flexGrow = String(weights[i]);
-    childWrap.appendChild(renderLayoutNode(page, split.children[i], byId));
+    childWrap.setAttribute("data-layout-panel-node-id", split.id);
+    childWrap.setAttribute("data-layout-panel-child-id", childNode.id);
+    childWrap.appendChild(renderLayoutNode(page, childNode, byId));
     childEls.push(childWrap);
     el.appendChild(childWrap);
 
@@ -400,7 +944,11 @@ function bindSeparatorResize(
     const sumW = wA + wB;
     const minW = Math.max(0.15, sumW * (120 / combinedPx));
 
-    sep.setPointerCapture(e.pointerId);
+    try {
+      sep.setPointerCapture(e.pointerId);
+    } catch {
+      // synthetic events may not have active pointer id
+    }
     sep.classList.add("is-active");
     setInteracting(true);
 
@@ -412,7 +960,6 @@ function bindSeparatorResize(
       const fracA = (sizeA + delta) / combinedPx;
       latestA = Math.min(sumW - minW, Math.max(minW, fracA * sumW));
       latestB = sumW - latestA;
-      // Direct 60fps DOM mutation — zero iframe reload!
       elA.style.flexGrow = String(latestA);
       elB.style.flexGrow = String(latestB);
     };
@@ -458,18 +1005,19 @@ function renderSlotNode(
   slotWrap.dataset.slotId = slot.id;
 
   const cards = slot.cardIds.map((id) => byId.get(id)).filter((c): c is CardSummary => Boolean(c));
-  const activeCard =
-    cards.find((c) => c.cardId === slot.activeCardId) ?? cards[0] ?? null;
+  const activeCard = cards.find((c) => c.cardId === slot.activeCardId) ?? cards[0] ?? null;
 
   const shell = document.createElement("section");
   shell.className = "cb-card-shell";
+  shell.dataset.slotId = slot.id;
 
   if (!activeCard) {
     slotWrap.appendChild(shell);
     return slotWrap;
   }
 
-  // Quiet Hana CardShell header with top-center Grabber + title/tabs + hover actions
+  shell.dataset.cardId = activeCard.cardId;
+
   const head = document.createElement("header");
   head.className = "cb-card-head";
 
@@ -487,7 +1035,7 @@ function renderSlotNode(
       tabBtn.className = `cb-slot-tab${c.cardId === activeCard.cardId ? " cb-slot-tab--active" : ""}`;
       tabBtn.textContent = c.title || "未命名卡片";
       tabBtn.title = "点击切换；拖动可拆出拼贴";
-      bindChalkboardCardDrag(tabBtn, page, c, async () => {
+      bindHanaCardDrag(tabBtn, shell, page, slot, c, async () => {
         if (c.cardId === activeCard.cardId) return;
         const nextRoot = setSlotActiveCard(page.root, slot.id, c.cardId);
         try {
@@ -508,10 +1056,8 @@ function renderSlotNode(
     head.appendChild(title);
   }
 
-  // Dragging from the header moves the currently active card
-  bindChalkboardCardDrag(head, page, activeCard);
+  bindHanaCardDrag(head, shell, page, slot, activeCard);
 
-  // Quiet hover-only action icons
   const actions = document.createElement("div");
   actions.className = "cb-card-actions";
   actions.addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -520,7 +1066,8 @@ function renderSlotNode(
   detachBtn.type = "button";
   detachBtn.className = "chrome-btn";
   detachBtn.title = "弹出为独立窗口";
-  detachBtn.innerHTML = popOutIcon();
+  detachBtn.setAttribute("aria-label", "弹出为独立窗口");
+  detachBtn.innerHTML = pictureInPicture2Icon(14);
   detachBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
     try {
@@ -536,6 +1083,7 @@ function renderSlotNode(
   keepBtn.className = "chrome-btn";
   keepBtn.setAttribute("aria-pressed", activeCard.pinned ? "true" : "false");
   keepBtn.title = activeCard.pinned ? "取消收藏" : "收藏";
+  keepBtn.setAttribute("aria-label", keepBtn.title);
   keepBtn.innerHTML = activeCard.pinned ? starCheckIcon() : starIcon();
   keepBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
@@ -550,15 +1098,18 @@ function renderSlotNode(
   const putAwayBtn = document.createElement("button");
   putAwayBtn.type = "button";
   putAwayBtn.className = "chrome-btn";
-  putAwayBtn.title = "移出当前黑板页（保留在收藏陈列）";
+  putAwayBtn.title = "收起（保留在收藏陈列）";
+  putAwayBtn.setAttribute("aria-label", "收起");
   putAwayBtn.innerHTML = putAwayIcon();
   putAwayBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
+    const flipBefore = captureCardFlipRects();
     try {
       const board = await adapter.removeCardFromPage(page.id, activeCard.cardId);
       if (snapshot) snapshot.board = board;
       renderAll();
-      showToast("已移出本页，可在收藏陈列找回");
+      playCardFlipTransitions(flipBefore);
+      showToast("已收起至收藏陈列");
     } catch (err) {
       showToast(String(err));
     }
@@ -568,12 +1119,15 @@ function renderSlotNode(
   delBtn.type = "button";
   delBtn.className = "chrome-btn chrome-btn--danger";
   delBtn.title = "删除卡片";
+  delBtn.setAttribute("aria-label", "删除卡片");
   delBtn.innerHTML = closeIcon();
   delBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
+    const flipBefore = captureCardFlipRects();
     try {
       await adapter.deleteCard(activeCard.cardId);
       await refresh();
+      playCardFlipTransitions(flipBefore);
     } catch (err) {
       showToast(String(err));
     }
@@ -597,105 +1151,412 @@ function renderSlotNode(
   return slotWrap;
 }
 
-function bindChalkboardCardDrag(
+type DragOutcome =
+  | { kind: "none" }
+  | { kind: "reorder"; splitId: string; childId: string; toIndex: number }
+  | { kind: "drop"; targetSlotId: string; zone: DropZone }
+  | { kind: "surface-edge"; edge: DropEdge }
+  | { kind: "page-target"; pageId: string }
+  | { kind: "page-create" };
+
+function bindHanaCardDrag(
   handleEl: HTMLElement,
+  shellEl: HTMLElement,
   page: BoardPage,
+  sourceSlot: SlotNode,
   card: CardSummary,
   onClickWithoutDrag?: () => void,
 ): void {
-  handleEl.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
-    // Let clicks on nested tabs or buttons handle themselves when binding on header
+  handleEl.addEventListener("pointerdown", (down) => {
+    if (down.button !== 0) return;
     if (handleEl.classList.contains("cb-card-head")) {
-      const target = e.target as HTMLElement | null;
+      const target = down.target as HTMLElement | null;
       if (target?.closest(".cb-slot-tab, .cb-card-actions, button")) return;
     }
-    e.stopPropagation();
+    down.stopPropagation();
 
-    const startX = e.clientX;
-    const startY = e.clientY;
-    let started = false;
-    let hitTarget: { slotId: string; zone: DropZone } | null = null;
+    const startX = down.clientX;
+    const startY = down.clientY;
+    let lifted = false;
+    let originRect: DOMRect | null = null;
+    let grabDX = 0;
+    let grabDY = 0;
+    let smoother: DragPointerSmoother | null = null;
+    let visualOffset = { x: 0, y: 0 };
+    let frozen: FrozenContainer | null = null;
+    let fromIndex = -1;
+    let movedEls: HTMLElement[] = [];
+    let activeReorderKey: string | null = null;
+    let outcome: DragOutcome = { kind: "none" };
+    let targetSlots: Array<{ slotId: string; rect: LayoutRect }> = [];
+    let canvasRect: LayoutRect | null = null;
 
-    const findHit = (x: number, y: number): { slotId: string; zone: DropZone; rect: DOMRect } | null => {
-      const slots = mainStageEl.querySelectorAll<HTMLElement>("[data-slot-id]");
-      for (const sEl of slots) {
-        const r = sEl.getBoundingClientRect();
-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-          const slotId = sEl.dataset.slotId;
-          if (!slotId) continue;
-          const zone = zoneForPointInRect(
-            { left: r.left, top: r.top, width: r.width, height: r.height },
-            x,
-            y,
-          );
-          return { slotId, zone, rect: r };
+    const applyAvoidance = (toIndex: number) => {
+      if (!frozen || prefersReducedMotion()) return;
+      const key = `${frozen.nodeId}:${fromIndex}:${toIndex}`;
+      if (activeReorderKey === key) return;
+      const order = frozen.slots.map((_, i) => i);
+      const reordered = [...order];
+      const [item] = reordered.splice(fromIndex, 1);
+      reordered.splice(toIndex, 0, item);
+
+      const motion = readChalkboardMotionTokens();
+      const nextMoved: HTMLElement[] = [];
+      reordered.forEach((memberIndex, slotIndex) => {
+        if (memberIndex === fromIndex) return;
+        const member = frozen!.slots[memberIndex];
+        let start = frozen!.slots[0].start;
+        for (let i = 0; i < slotIndex; i++) {
+          const occ = frozen!.slots[reordered[i]];
+          const gap =
+            i + 1 < frozen!.slots.length
+              ? frozen!.slots[i + 1].start - (frozen!.slots[i].start + frozen!.slots[i].size)
+              : 0;
+          start += occ.size + gap;
+        }
+        const delta = start - member.start;
+        if (Math.abs(delta) < 0.5) {
+          member.el.style.transform = "";
+          return;
+        }
+        const duration = chalkboardReorderDurationForDistance(Math.abs(delta), motion);
+        member.el.style.transition = `transform ${duration}ms var(--chalkboard-motion-ease-return, ${motion.returnEaseCss})`;
+        member.el.style.transform = frozen!.horizontal ? `translateX(${delta}px)` : `translateY(${delta}px)`;
+        nextMoved.push(member.el);
+      });
+      for (const el of movedEls) {
+        if (!nextMoved.includes(el)) el.style.transform = "";
+      }
+      movedEls = nextMoved;
+      activeReorderKey = key;
+    };
+
+    const clearAvoidanceSmooth = () => {
+      for (const el of movedEls) el.style.transform = "";
+      movedEls = [];
+      activeReorderKey = null;
+    };
+
+    const clearAvoidanceInstant = () => {
+      for (const el of movedEls) {
+        el.style.transition = "";
+        el.style.transform = "";
+      }
+      movedEls = [];
+      activeReorderKey = null;
+    };
+
+    const pickPageDrop = (px: number, py: number): boolean => {
+      const navRect = pageNavEl.getBoundingClientRect();
+      const near =
+        px >= navRect.left - PAGE_PALETTE_PROXIMITY_PX &&
+        px <= navRect.right + PAGE_PALETTE_PROXIMITY_PX &&
+        py >= navRect.top - PAGE_PALETTE_PROXIMITY_PX &&
+        py <= navRect.bottom + PAGE_PALETTE_PROXIMITY_PX;
+      if (!near) {
+        setPageDropPaletteUI(false, null);
+        return false;
+      }
+      setPageDropPaletteUI(true, pageDropHoverId);
+      const rNow = pageNavEl.getBoundingClientRect();
+      const inside = px >= rNow.left && px <= rNow.right && py >= rNow.top && py <= rNow.bottom;
+
+      const targets: Array<{ id: string; rect: DOMRect }> = [];
+      pageNavEl.querySelectorAll<HTMLElement>("[data-layout-page-drop-target]").forEach((el) => {
+        const id = el.dataset.layoutPageDropTarget;
+        if (id) targets.push({ id, rect: el.getBoundingClientRect() });
+      });
+      const createEl = pageNavEl.querySelector<HTMLElement>("[data-layout-page-create-target]");
+      if (createEl) targets.push({ id: PAGE_CREATE_TARGET_ID, rect: createEl.getBoundingClientRect() });
+
+      let hit: string | null = null;
+      for (const t of targets) {
+        if (px >= t.rect.left && px <= t.rect.right && py >= t.rect.top && py <= t.rect.bottom) {
+          hit = t.id;
+          break;
         }
       }
-      return null;
+      if (!hit && inside && targets.length > 0) {
+        let bestDist = Infinity;
+        for (const t of targets) {
+          const cx = (t.rect.left + t.rect.right) / 2;
+          const cy = (t.rect.top + t.rect.bottom) / 2;
+          const d = (px - cx) ** 2 + (py - cy) ** 2;
+          if (d < bestDist) {
+            bestDist = d;
+            hit = t.id;
+          }
+        }
+      }
+      if (!hit) {
+        setPageDropPaletteUI(true, null);
+        if (inside) {
+          clearAvoidanceSmooth();
+          hideDropIndicator();
+          outcome = { kind: "none" };
+          return true;
+        }
+        return false;
+      }
+
+      clearAvoidanceSmooth();
+      hideDropIndicator();
+      setPageDropPaletteUI(true, hit);
+      if (hit === PAGE_CREATE_TARGET_ID) {
+        outcome = { kind: "page-create" };
+      } else if (hit === page.id) {
+        outcome = { kind: "none" };
+      } else {
+        outcome = { kind: "page-target", pageId: hit };
+      }
+      return true;
+    };
+
+    const startLift = () => {
+      lifted = true;
+      setInteracting(true);
+      pageGridOpen = false;
+      originRect = shellEl.getBoundingClientRect();
+      grabDX = startX - originRect.left;
+      grabDY = startY - originRect.top;
+
+      // Capture target slot rects before lifting
+      targetSlots = [];
+      mainStageEl.querySelectorAll<HTMLElement>(".cb-slot[data-slot-id]").forEach((el) => {
+        const sid = el.dataset.slotId;
+        if (!sid || (sid === sourceSlot.id && sourceSlot.cardIds.length === 1)) return;
+        const r = el.getBoundingClientRect();
+        targetSlots.push({ slotId: sid, rect: { left: r.left, top: r.top, width: r.width, height: r.height } });
+      });
+
+      const stageEl = mainStageEl.querySelector<HTMLElement>("[data-chalkboard-canvas]");
+      if (stageEl) {
+        const cr = stageEl.getBoundingClientRect();
+        canvasRect = { left: cr.left, top: cr.top, width: cr.width, height: cr.height };
+      }
+
+      // Freeze parent container slots for live sibling avoidance
+      if (sourceSlot.cardIds.length === 1) {
+        const parentInfo = findNodeParent(page.root, sourceSlot.id);
+        if (parentInfo && (parentInfo.parent.kind === "row" || parentInfo.parent.kind === "column")) {
+          frozen = captureFrozenContainer(
+            parentInfo.parent.id,
+            parentInfo.parent.children.map((c) => c.id),
+          );
+          if (frozen) {
+            fromIndex = frozen.slots.findIndex((s) => s.childId === sourceSlot.id);
+          }
+        }
+      }
+
+      // Lift the ACTUAL card shell (exact Hana layout-card-drag.ts lift())
+      const s = shellEl.style;
+      s.position = "fixed";
+      s.left = `${originRect.left}px`;
+      s.top = `${originRect.top}px`;
+      s.width = `${originRect.width}px`;
+      s.height = `${originRect.height}px`;
+      s.margin = "0";
+      s.zIndex = "70";
+      s.pointerEvents = "none";
+      s.willChange = "transform";
+      s.boxShadow = LIFTED_CARD_SHADOW;
+      shellEl.setAttribute("data-lifted", "true");
+      shellEl.setAttribute("data-lift-intro", "true");
+      requestAnimationFrame(() => shellEl.removeAttribute("data-lift-intro"));
+      document.body.style.cursor = "grabbing";
+
+      smoother = createDragPointerSmoother({
+        onUpdate: (x, y) => {
+          visualOffset = { x, y };
+          shellEl.style.transform = `translate(${formatDragPx(x)}px, ${formatDragPx(y)}px)`;
+        },
+      });
     };
 
     const onMove = (ev: PointerEvent) => {
-      const dist = Math.hypot(ev.clientX - startX, ev.clientY - startY);
-      if (!started) {
-        if (dist < 5) return;
-        started = true;
-        setInteracting(true);
-        dragGhostEl.textContent = card.title || "未命名卡片";
-        dragGhostEl.hidden = false;
+      if (!lifted) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < LIFT_THRESHOLD_PX) return;
+        startLift();
+      }
+      if (!originRect || !smoother) return;
+
+      const dx = ev.clientX - grabDX - originRect.left;
+      const dy = ev.clientY - grabDY - originRect.top;
+      if (prefersReducedMotion()) smoother.snap(dx, dy);
+      else smoother.setTarget(dx, dy);
+
+      // 1. PageNavigator drop palette
+      if (pickPageDrop(ev.clientX, ev.clientY)) return;
+
+      // 2. Canvas outer edge (perpendicular to root axis)
+      if (canvasRect && page.root) {
+        const outerEdge = surfaceOuterEdgeMatch(canvasRect, ev.clientX, ev.clientY, page.root.kind);
+        if (outerEdge) {
+          clearAvoidanceSmooth();
+          outcome = { kind: "surface-edge", edge: outerEdge };
+          showDropIndicator(dropIndicatorRect(canvasRect, outerEdge), outerEdge, "surface");
+          return;
+        }
       }
 
-      dragGhostEl.style.left = `${ev.clientX + 12}px`;
-      dragGhostEl.style.top = `${ev.clientY + 12}px`;
+      // 3. Same-container center merge OR cross-axis edge split
+      if (frozen && fromIndex >= 0) {
+        const centerIdx = frozenCenterSlotIndex(frozen, ev.clientX, ev.clientY);
+        if (centerIdx >= 0 && centerIdx !== fromIndex) {
+          const targetId = frozen.slots[centerIdx].childId;
+          const targetSlot = targetSlots.find((t) => t.slotId === targetId);
+          if (targetSlot) {
+            clearAvoidanceSmooth();
+            outcome = { kind: "drop", targetSlotId: targetSlot.slotId, zone: "center" };
+            showDropIndicator(dropIndicatorRect(targetSlot.rect, "center"), "center", "merge");
+            return;
+          }
+        }
+        const crossIdx = frozenCrossEdgeSlotIndex(frozen, ev.clientX, ev.clientY);
+        if (crossIdx >= 0 && crossIdx !== fromIndex) {
+          const targetId = frozen.slots[crossIdx].childId;
+          const targetSlot = targetSlots.find((t) => t.slotId === targetId);
+          if (targetSlot) {
+            clearAvoidanceSmooth();
+            const edge = frozenCrossEdgeZone(frozen, crossIdx, ev.clientX, ev.clientY);
+            outcome = { kind: "drop", targetSlotId: targetSlot.slotId, zone: edge };
+            showDropIndicator(dropIndicatorRect(frozenPhysicalRect(frozen, crossIdx), edge), edge, "split");
+            return;
+          }
+        }
 
-      const hit = findHit(ev.clientX, ev.clientY);
-      if (hit) {
-        hitTarget = { slotId: hit.slotId, zone: hit.zone };
-        const box = dropIndicatorRect(
-          { left: hit.rect.left, top: hit.rect.top, width: hit.rect.width, height: hit.rect.height },
-          hit.zone,
+        // 4. Same-container same-axis live reorder with sibling avoidance animation!
+        const first = frozen.slots[0];
+        const last = frozen.slots[frozen.slots.length - 1];
+        const main = frozen.horizontal ? ev.clientX : ev.clientY;
+        const cross = frozen.horizontal ? ev.clientY : ev.clientX;
+        const outBy = Math.max(
+          first.start - main,
+          main - (last.start + last.size),
+          first.crossStart - cross,
+          cross - (last.crossStart + last.crossSize),
+          0,
         );
-        dropIndicatorEl.style.left = `${box.left}px`;
-        dropIndicatorEl.style.top = `${box.top}px`;
-        dropIndicatorEl.style.width = `${box.width}px`;
-        dropIndicatorEl.style.height = `${box.height}px`;
-        dropIndicatorEl.hidden = false;
-      } else {
-        hitTarget = null;
-        dropIndicatorEl.hidden = true;
+        if (outBy <= STICKY_YIELD_MARGIN_PX) {
+          const clampedMain = Math.min(Math.max(main, first.start), last.start + last.size - 1);
+          const clampedCross = Math.min(Math.max(cross, first.crossStart), last.crossStart + last.crossSize - 1);
+          const cx = frozen.horizontal ? clampedMain : clampedCross;
+          const cy = frozen.horizontal ? clampedCross : clampedMain;
+          const toIdx = frozenInsertionIndex(frozen, fromIndex, cx, cy);
+          hideDropIndicator();
+          if (toIdx === null) {
+            clearAvoidanceSmooth();
+            outcome = { kind: "none" };
+          } else {
+            applyAvoidance(toIdx);
+            outcome = { kind: "reorder", splitId: frozen.nodeId, childId: sourceSlot.id, toIndex: toIdx };
+          }
+          return;
+        }
       }
+
+      // 5. Any other target slot on canvas (nested split or multi-tab tear-out)
+      clearAvoidanceSmooth();
+      for (const ts of targetSlots) {
+        const r = ts.rect;
+        if (ev.clientX >= r.left && ev.clientX <= r.left + r.width && ev.clientY >= r.top && ev.clientY <= r.top + r.height) {
+          const zone = targetZoneAtPoint(r, ev.clientX, ev.clientY);
+          if (zone) {
+            outcome = { kind: "drop", targetSlotId: ts.slotId, zone };
+            showDropIndicator(dropIndicatorRect(r, zone), zone, zone === "center" ? "merge" : "split");
+            return;
+          }
+        }
+      }
+
+      hideDropIndicator();
+      outcome = { kind: "none" };
     };
 
-    const onUp = async () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
+    const finish = async (commit: boolean) => {
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("keydown", onKey, true);
 
-      if (!started) {
+      if (!lifted) {
         onClickWithoutDrag?.();
         return;
       }
 
-      dragGhostEl.hidden = true;
-      dropIndicatorEl.hidden = true;
-      const target = hitTarget;
+      smoother?.stop();
+      hideDropIndicator();
+      setPageDropPaletteUI(false, null);
+
+      const finalOutcome: DragOutcome = commit ? outcome : { kind: "none" };
+
+      if (finalOutcome.kind === "none") {
+        clearAvoidanceSmooth();
+        returnLiftToOrigin(shellEl, visualOffset);
+        setInteracting(false);
+        return;
+      }
+
+      const flipBefore = captureCardFlipRects();
+      clearAvoidanceInstant();
+      clearLiftStyles(shellEl);
       setInteracting(false);
 
-      if (target) {
-        const nextRoot = placeCardOnTarget(page.root, card.cardId, target.slotId, target.zone);
-        try {
-          const board = await adapter.savePageLayout(page.id, nextRoot);
+      try {
+        if (finalOutcome.kind === "page-target") {
+          const board = await adapter.moveCardToPage(card.cardId, page.id, finalOutcome.pageId);
           if (snapshot) snapshot.board = board;
           renderAll();
-        } catch (err) {
-          showToast(String(err));
+          showToast("已移动到目标页面");
+          return;
         }
+        if (finalOutcome.kind === "page-create") {
+          const res = await adapter.createPageWithCard(card.cardId, page.id);
+          if (snapshot) snapshot.board = res.board;
+          renderAll();
+          showToast(`已放入新建页面「${res.page.name}」`);
+          return;
+        }
+
+        let nextRoot: LayoutNode | null = page.root;
+        if (finalOutcome.kind === "reorder") {
+          nextRoot = reorderContainerChild(page.root, finalOutcome.splitId, finalOutcome.childId, finalOutcome.toIndex);
+        } else if (finalOutcome.kind === "drop") {
+          nextRoot = placeCardOnTarget(page.root, card.cardId, finalOutcome.targetSlotId, finalOutcome.zone);
+        } else if (finalOutcome.kind === "surface-edge") {
+          nextRoot = placeCardOnCanvasEdge(page.root, card.cardId, finalOutcome.edge);
+        }
+
+        if (snapshot) {
+          const p = snapshot.board.pages.find((pg) => pg.id === page.id);
+          if (p) p.root = nextRoot;
+        }
+        suppressSSERefreshUntil = Date.now() + 450;
+        renderAll();
+        playCardFlipTransitions(flipBefore);
+
+        const board = await adapter.savePageLayout(page.id, nextRoot);
+        if (snapshot) snapshot.board = board;
+      } catch (err) {
+        showToast(String(err));
+        void refresh();
       }
     };
 
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+    const onUp = () => void finish(true);
+    const onCancel = () => void finish(false);
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        void finish(false);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("keydown", onKey, true);
   });
 }
 
@@ -712,7 +1573,6 @@ function renderCollectionView(): void {
   const scroll = document.createElement("div");
   scroll.className = "sheet-scroll";
 
-  // Allow dropping a card out of an expanded pile onto the sheet background to ungroup
   scroll.addEventListener("dragover", (e) => {
     if (!draggingCollectionCardId) return;
     e.preventDefault();
@@ -818,7 +1678,7 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
   detachBtn.type = "button";
   detachBtn.className = "chrome-btn";
   detachBtn.title = "弹出为独立窗口";
-  detachBtn.innerHTML = popOutIcon();
+  detachBtn.innerHTML = pictureInPicture2Icon(14);
   detachBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
     try {
@@ -875,7 +1735,6 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
 
   wrap.append(tile, title);
 
-  // Drag card onto another card -> group into Evergarden pile
   wrap.addEventListener("dragstart", (e) => {
     draggingCollectionCardId = card.cardId;
     wrap.classList.add("is-dragging");
@@ -1220,7 +2079,7 @@ function openFocusOverlay(card: CardSummary): void {
   detachBtn.type = "button";
   detachBtn.className = "chrome-btn";
   detachBtn.title = "弹出为独立窗口";
-  detachBtn.innerHTML = popOutIcon();
+  detachBtn.innerHTML = pictureInPicture2Icon(14);
   detachBtn.addEventListener("click", async () => {
     try {
       await adapter.detachCard(card.cardId);
@@ -1293,6 +2152,7 @@ async function refresh(): Promise<void> {
 }
 
 btnCollection.addEventListener("click", () => {
+  pageGridOpen = false;
   viewMode = viewMode === "collection" ? "chalkboard" : "collection";
   renderAll();
 });
@@ -1305,9 +2165,30 @@ btnOpenStore.addEventListener("click", async () => {
   }
 });
 
+// Close PageGrid popover when clicking outside or pressing Escape
+window.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (!pageGridOpen) return;
+    if (!pageNavEl.contains(e.target as Node)) {
+      pageGridOpen = false;
+      pageGridEditMode = false;
+      pageGridRenamingId = null;
+      renderPageNav();
+    }
+  },
+  true,
+);
+
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && focusCardId) {
-    closeFocusOverlay();
+  if (e.key === "Escape") {
+    if (focusCardId) closeFocusOverlay();
+    else if (pageGridOpen) {
+      pageGridOpen = false;
+      pageGridEditMode = false;
+      pageGridRenamingId = null;
+      renderPageNav();
+    }
   }
 });
 

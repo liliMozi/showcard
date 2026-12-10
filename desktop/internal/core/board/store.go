@@ -22,6 +22,18 @@ var (
 
 const minSplitWeight = 0.12
 
+var pageShapeRotation = []string{"circle", "triangle", "square", "diamond", "pentagon", "star"}
+
+func nextPageShape(existing []Page) string {
+	used := 0
+	for _, p := range existing {
+		if p.ID != "home" && p.Shape != "home" {
+			used++
+		}
+	}
+	return pageShapeRotation[used%len(pageShapeRotation)]
+}
+
 // LayoutNode represents a recursive Chalkboard tiling tree node ("row", "column", or "slot").
 type LayoutNode struct {
 	ID           string        `json:"id"`
@@ -34,9 +46,10 @@ type LayoutNode struct {
 
 // Page represents a single Infinity Chalkboard workspace page.
 type Page struct {
-	ID   string      `json:"id"`
-	Name string      `json:"name"`
-	Root *LayoutNode `json:"root"`
+	ID    string      `json:"id"`
+	Name  string      `json:"name"`
+	Shape string      `json:"shape,omitempty"`
+	Root  *LayoutNode `json:"root"`
 }
 
 // Folder is a user-organized collapsible stack in the Evergarden Collection view.
@@ -78,7 +91,7 @@ func Open(path string) (*Store, error) {
 		doc: Document{
 			Version:         3,
 			ActivePageID:    "home",
-			Pages:           []Page{{ID: "home", Name: "主页", Root: nil}},
+			Pages:           []Page{{ID: "home", Name: "主页", Shape: "home", Root: nil}},
 			CollectionOrder: []string{},
 			Folders:         []Folder{},
 		},
@@ -230,9 +243,10 @@ func (s *Store) CreatePage(name string) (Page, Document, error) {
 		label = fmt.Sprintf("页面 %d", len(s.doc.Pages)+1)
 	}
 	p := Page{
-		ID:   "page-" + randHex(4),
-		Name: label,
-		Root: nil,
+		ID:    "page-" + randHex(4),
+		Name:  label,
+		Shape: nextPageShape(s.doc.Pages),
+		Root:  nil,
 	}
 	s.doc.Pages = append(s.doc.Pages, p)
 	s.doc.ActivePageID = p.ID
@@ -385,6 +399,103 @@ func (s *Store) RemoveCardFromPage(pageID, cardID string) (Document, error) {
 	}
 	s.emitChange()
 	return cp, nil
+}
+
+// ReorderPages moves the page at fromIndex to toIndex.
+func (s *Store) ReorderPages(fromIndex, toIndex int) (Document, error) {
+	s.mu.Lock()
+	n := len(s.doc.Pages)
+	if fromIndex < 0 || fromIndex >= n || toIndex < 0 || toIndex >= n {
+		s.mu.Unlock()
+		return Document{}, ErrInvalidInput
+	}
+	if fromIndex == toIndex {
+		cp := cloneDoc(s.doc)
+		s.mu.Unlock()
+		return cp, nil
+	}
+	page := s.doc.Pages[fromIndex]
+	without := append(append([]Page{}, s.doc.Pages[:fromIndex]...), s.doc.Pages[fromIndex+1:]...)
+	next := make([]Page, 0, n)
+	next = append(next, without[:toIndex]...)
+	next = append(next, page)
+	next = append(next, without[toIndex:]...)
+	s.doc.Pages = next
+	err := s.persistLocked()
+	cp := cloneDoc(s.doc)
+	s.mu.Unlock()
+	if err != nil {
+		return Document{}, err
+	}
+	s.emitChange()
+	return cp, nil
+}
+
+// MoveCardToPage moves cardID from fromPageID (when non-empty and distinct) onto toPageID and activates toPageID.
+func (s *Store) MoveCardToPage(cardID, fromPageID, toPageID string) (Document, error) {
+	cardID = strings.TrimSpace(cardID)
+	if cardID == "" {
+		return Document{}, ErrInvalidInput
+	}
+	s.mu.Lock()
+	toIdx := s.findPageLocked(toPageID)
+	if toIdx < 0 {
+		s.mu.Unlock()
+		return Document{}, ErrPageNotFound
+	}
+	if fromPageID != "" && fromPageID != toPageID {
+		if fromIdx := s.findPageLocked(fromPageID); fromIdx >= 0 {
+			s.doc.Pages[fromIdx].Root = removeCardFromNode(s.doc.Pages[fromIdx].Root, cardID)
+		}
+	}
+	if !containsStr(collectTreeCardIDs(s.doc.Pages[toIdx].Root), cardID) {
+		s.doc.Pages[toIdx].Root = appendCardToTree(s.doc.Pages[toIdx].Root, cardID)
+	}
+	s.doc.ActivePageID = s.doc.Pages[toIdx].ID
+	s.needsSeed = false
+	err := s.persistLocked()
+	cp := cloneDoc(s.doc)
+	s.mu.Unlock()
+	if err != nil {
+		return Document{}, err
+	}
+	s.emitChange()
+	return cp, nil
+}
+
+// CreatePageWithCard creates a new page, moves cardID onto it, and activates the new page.
+func (s *Store) CreatePageWithCard(cardID, fromPageID, name string) (Page, Document, error) {
+	cardID = strings.TrimSpace(cardID)
+	if cardID == "" {
+		return Page{}, Document{}, ErrInvalidInput
+	}
+	s.mu.Lock()
+	label := strings.TrimSpace(name)
+	if label == "" {
+		label = fmt.Sprintf("页面 %d", len(s.doc.Pages)+1)
+	}
+	if fromPageID != "" {
+		if fromIdx := s.findPageLocked(fromPageID); fromIdx >= 0 {
+			s.doc.Pages[fromIdx].Root = removeCardFromNode(s.doc.Pages[fromIdx].Root, cardID)
+		}
+	}
+	p := Page{
+		ID:    "page-" + randHex(4),
+		Name:  label,
+		Shape: nextPageShape(s.doc.Pages),
+		Root:  newSlotNode(cardID),
+	}
+	s.doc.Pages = append(s.doc.Pages, p)
+	s.doc.ActivePageID = p.ID
+	s.needsSeed = false
+	err := s.persistLocked()
+	cp := cloneDoc(s.doc)
+	s.mu.Unlock()
+	if err != nil {
+		return Page{}, Document{}, err
+	}
+	s.emitChange()
+	return clonePage(p), cp, nil
 }
 
 // ─── Collection Evergarden Messy-Stack Operations ────────────────────────────
@@ -901,6 +1012,11 @@ func normalizeDoc(d Document) Document {
 		if strings.TrimSpace(p.Name) == "" {
 			p.Name = "主页"
 		}
+		if p.ID == "home" {
+			p.Shape = "home"
+		} else if strings.TrimSpace(p.Shape) == "" {
+			p.Shape = nextPageShape(pages)
+		}
 		p.Root = normalizeNode(p.Root)
 		pages = append(pages, p)
 	}
@@ -917,7 +1033,7 @@ func normalizeDoc(d Document) Document {
 				}
 			}
 		}
-		pages = []Page{{ID: "home", Name: "主页", Root: homeRoot}}
+		pages = []Page{{ID: "home", Name: "主页", Shape: "home", Root: homeRoot}}
 		if len(colOrder) == 0 {
 			colOrder = append(colOrder, d.LegacyOrder...)
 			colOrder = append(colOrder, d.LegacyShelf...)
@@ -971,7 +1087,7 @@ func cloneNode(n *LayoutNode) *LayoutNode {
 }
 
 func clonePage(p Page) Page {
-	return Page{ID: p.ID, Name: p.Name, Root: cloneNode(p.Root)}
+	return Page{ID: p.ID, Name: p.Name, Shape: p.Shape, Root: cloneNode(p.Root)}
 }
 
 func cloneFolder(f Folder) Folder {

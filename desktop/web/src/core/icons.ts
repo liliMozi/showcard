@@ -97,5 +97,37 @@ export function boardAddIcon(): string {
 }
 
 export function putAwayIcon(): string {
-  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m8 11 4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>`;
+  // Exact Hana PutAwayIcon (folder-minus) from system-chrome-actions.tsx
+  return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M9 13h6"/></svg>`;
+}
+
+export function pictureInPicture2Icon(size = 15): string {
+  // Exact Lucide PictureInPicture2 (Hana TakeOutIcon)
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/></svg>`;
+}
+
+export function panelsTopLeftIcon(size = 15): string {
+  // Exact Lucide PanelsTopLeft
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>`;
+}
+
+export function moreEllipsisIcon(size = 16): string {
+  // Exact Lucide Ellipsis (Hana MoreMenuIcon)
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>`;
+}
+
+const PAGE_SHAPE_GEOMETRY: Record<string, string> = {
+  home: `<polygon points="12 4.5 18.5 10.5 18.5 19 5.5 19 5.5 10.5"/>`,
+  circle: `<circle cx="12" cy="12" r="7.5"/>`,
+  triangle: `<polygon points="12 5.25 19.79 18.75 4.21 18.75"/>`,
+  square: `<rect x="5.5" y="5.5" width="13" height="13"/>`,
+  diamond: `<polygon points="12 3.25 20.75 12 12 20.75 3.25 12"/>`,
+  pentagon: `<polygon points="12 4 20.08 9.87 17 19.38 7 19.38 3.92 9.87"/>`,
+  star: `<polygon points="12 3.5 14.47 9.1 20.56 9.72 15.99 13.8 17.29 19.78 12 16.7 6.71 19.78 8.01 13.8 3.44 9.72 9.53 9.1"/>`,
+};
+
+/** Chalkboard page-shape SVG icon. */
+export function pageShapeIcon(shape: string | undefined, size = 17): string {
+  const key = shape && Object.prototype.hasOwnProperty.call(PAGE_SHAPE_GEOMETRY, shape) ? shape : "circle";
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PAGE_SHAPE_GEOMETRY[key]}</svg>`;
 }

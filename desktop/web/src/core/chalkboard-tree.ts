@@ -1,7 +1,8 @@
 // Pure immutable Chalkboard recursive tiling-tree engine (zero DOM dependencies).
 // Drop-zone and split-indicator geometry for Infinity Chalkboard.
 
-export type DropZone = "left" | "right" | "top" | "bottom" | "center";
+export type DropEdge = "left" | "right" | "top" | "bottom";
+export type DropZone = DropEdge | "center";
 
 export interface LayoutRect {
   left: number;
@@ -26,16 +27,21 @@ export interface SplitNode {
 
 export type LayoutNode = SlotNode | SplitNode;
 
-const CENTER_FRACTION = 0.22;
-const MAX_CENTER_HALF = 130;
-const CENTER_VERTICAL_ANCHOR = 0.42;
+export const CENTER_FRACTION = 0.22;
+export const MAX_CENTER_HALF = 130;
+export const CENTER_VERTICAL_ANCHOR = 0.42;
+export const DROP_INDICATOR_THICKNESS_PX = 28;
+export const DROP_INDICATOR_INSET_PX = 8;
+export const DROP_INDICATOR_MERGE_INSET_PX = DROP_INDICATOR_INSET_PX + 10;
+export const LEAF_EDGE_BAND_PX = 40;
+export const SURFACE_OUTER_EDGE_BAND_PX = 24;
 
 let idSeq = 1;
 export function nextNodeId(prefix: "slot" | "split"): string {
   return `${prefix}-${Date.now().toString(36)}-${(idSeq++).toString(36)}`;
 }
 
-function centerHalf(size: number): number {
+export function centerHalf(size: number): number {
   return Math.min(size * CENTER_FRACTION, MAX_CENTER_HALF);
 }
 
@@ -63,18 +69,91 @@ export function zoneForPointInRect(rect: LayoutRect, x: number, y: number): Drop
   return "bottom";
 }
 
+/**
+ * Exact Hana targetZoneAtPoint: returns "center" inside center box, or closest edge
+ * when within LEAF_EDGE_BAND_PX + DROP_INDICATOR_INSET_PX (48px), else null.
+ */
+export function targetZoneAtPoint(rect: LayoutRect, x: number, y: number): DropZone | null {
+  const midX = rect.left + rect.width / 2;
+  const anchorY = rect.top + rect.height * CENTER_VERTICAL_ANCHOR;
+  if (Math.abs(x - midX) <= centerHalf(rect.width) && Math.abs(y - anchorY) <= centerHalf(rect.height)) {
+    return "center";
+  }
+  const candidates: Array<[DropEdge, number]> = [
+    ["top", y - rect.top],
+    ["bottom", rect.top + rect.height - y],
+    ["left", x - rect.left],
+    ["right", rect.left + rect.width - x],
+  ];
+  candidates.sort((a, b) => a[1] - b[1]);
+  const [edge, dist] = candidates[0];
+  return dist <= LEAF_EDGE_BAND_PX + DROP_INDICATOR_INSET_PX ? edge : null;
+}
+
+/**
+ * Exact Hana surfaceOuterEdgeMatch: detects pointer in outer 24px band of canvas
+ * perpendicular to root split axis (or any edge when root is a single slot).
+ */
+export function surfaceOuterEdgeMatch(
+  rect: LayoutRect,
+  x: number,
+  y: number,
+  rootKind: "row" | "column" | "slot" | null,
+): DropEdge | null {
+  const band = Math.min(SURFACE_OUTER_EDGE_BAND_PX, rect.width, rect.height);
+  const right = rect.left + rect.width;
+  const bottom = rect.top + rect.height;
+  const candidates: Array<[DropEdge, number]> = [];
+  if (x >= rect.left && x <= right) {
+    const topD = y - rect.top;
+    if (topD >= 0 && topD <= band) candidates.push(["top", topD]);
+    const botD = bottom - y;
+    if (botD >= 0 && botD <= band) candidates.push(["bottom", botD]);
+  }
+  if (y >= rect.top && y <= bottom) {
+    const leftD = x - rect.left;
+    if (leftD >= 0 && leftD <= band) candidates.push(["left", leftD]);
+    const rightD = right - x;
+    if (rightD >= 0 && rightD <= band) candidates.push(["right", rightD]);
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a[1] - b[1]);
+  const edge = candidates[0][0];
+  if (rootKind === "row" && (edge === "left" || edge === "right")) return null;
+  if (rootKind === "column" && (edge === "top" || edge === "bottom")) return null;
+  return edge;
+}
+
+function insetRect(rect: LayoutRect, insetPx: number): LayoutRect {
+  const inset = Math.min(insetPx, rect.width / 2, rect.height / 2);
+  return {
+    left: rect.left + inset,
+    top: rect.top + inset,
+    width: Math.max(0, rect.width - inset * 2),
+    height: Math.max(0, rect.height - inset * 2),
+  };
+}
+
+/**
+ * Exact Hana DropIndicator geometry:
+ * - left/right/top/bottom: 28px thick strip inset 8px from target rect
+ * - center (merge): full rect inset 18px
+ */
 export function dropIndicatorRect(rect: LayoutRect, zone: DropZone): LayoutRect {
+  if (zone === "center") {
+    return insetRect(rect, DROP_INDICATOR_MERGE_INSET_PX);
+  }
+  const inner = insetRect(rect, DROP_INDICATOR_INSET_PX);
+  const thickness = Math.min(DROP_INDICATOR_THICKNESS_PX, inner.width, inner.height);
   switch (zone) {
     case "left":
-      return { left: rect.left, top: rect.top, width: rect.width * 0.5, height: rect.height };
+      return { left: inner.left, top: inner.top, width: thickness, height: inner.height };
     case "right":
-      return { left: rect.left + rect.width * 0.5, top: rect.top, width: rect.width * 0.5, height: rect.height };
+      return { left: inner.left + inner.width - thickness, top: inner.top, width: thickness, height: inner.height };
     case "top":
-      return { left: rect.left, top: rect.top, width: rect.width, height: rect.height * 0.5 };
+      return { left: inner.left, top: inner.top, width: inner.width, height: thickness };
     case "bottom":
-      return { left: rect.left, top: rect.top + rect.height * 0.5, width: rect.width, height: rect.height * 0.5 };
-    case "center":
-      return { left: rect.left + 4, top: rect.top + 4, width: Math.max(0, rect.width - 8), height: Math.max(0, rect.height - 8) };
+      return { left: inner.left, top: inner.top + inner.height - thickness, width: inner.width, height: thickness };
   }
 }
 
@@ -110,7 +189,6 @@ export function normalizeTree(node: LayoutNode | null | undefined): LayoutNode |
     const w = typeof srcWeights[i] === "number" && srcWeights[i] > 0 ? srcWeights[i] : 1;
 
     if (child.kind === node.kind) {
-      // Flatten nested same-axis split while preserving proportional weights.
       const subWeights = child.children.map((_, idx) => {
         const sw = child.weights?.[idx];
         return typeof sw === "number" && sw > 0 ? sw : 1;
@@ -170,6 +248,54 @@ export function findSlotById(node: LayoutNode | null | undefined, slotId: string
   return null;
 }
 
+export function findNodeParent(
+  root: LayoutNode | null | undefined,
+  childId: string,
+): { parent: SplitNode; index: number } | null {
+  if (!root || root.kind === "slot") return null;
+  for (let i = 0; i < root.children.length; i++) {
+    if (root.children[i].id === childId) {
+      return { parent: root, index: i };
+    }
+    const nested = findNodeParent(root.children[i], childId);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+export function reorderContainerChild(
+  root: LayoutNode | null | undefined,
+  splitId: string,
+  childId: string,
+  toIndex: number,
+): LayoutNode | null {
+  if (!root || root.kind === "slot") return root ?? null;
+  if (root.id === splitId) {
+    const fromIndex = root.children.findIndex((c) => c.id === childId);
+    if (fromIndex < 0) return root;
+    const clampedTo = Math.max(0, Math.min(root.children.length - 1, toIndex));
+    if (fromIndex === clampedTo) return root;
+    const nextChildren = [...root.children];
+    const [moved] = nextChildren.splice(fromIndex, 1);
+    nextChildren.splice(clampedTo, 0, moved);
+
+    const srcWeights = root.children.map((_, i) => {
+      const w = root.weights?.[i];
+      return typeof w === "number" && w > 0 ? w : 1;
+    });
+    const [movedW] = srcWeights.splice(fromIndex, 1);
+    srcWeights.splice(clampedTo, 0, movedW);
+    return normalizeTree({ ...root, children: nextChildren, weights: srcWeights });
+  }
+  let changed = false;
+  const nextChildren = root.children.map((ch) => {
+    const updated = reorderContainerChild(ch, splitId, childId, toIndex);
+    if (updated && updated !== ch) changed = true;
+    return updated ?? ch;
+  });
+  return changed ? normalizeTree({ ...root, children: nextChildren }) : root;
+}
+
 export function removeCardFromTree(node: LayoutNode | null | undefined, cardId: string): LayoutNode | null {
   if (!node) return null;
   if (node.kind === "slot") {
@@ -209,6 +335,30 @@ function replaceSlot(
   return changed ? { ...node, children: nextChildren } : node;
 }
 
+export function placeCardOnCanvasEdge(
+  root: LayoutNode | null | undefined,
+  sourceCardId: string,
+  edge: DropEdge,
+): LayoutNode | null {
+  if (!sourceCardId) return normalizeTree(root);
+  const withoutSource = removeCardFromTree(root, sourceCardId);
+  const newSlot: SlotNode = {
+    kind: "slot",
+    id: nextNodeId("slot"),
+    cardIds: [sourceCardId],
+    activeCardId: sourceCardId,
+  };
+  if (!withoutSource) return newSlot;
+  const axis: "row" | "column" = edge === "left" || edge === "right" ? "row" : "column";
+  const before = edge === "left" || edge === "top";
+  return normalizeTree({
+    kind: axis,
+    id: nextNodeId("split"),
+    children: before ? [newSlot, withoutSource] : [withoutSource, newSlot],
+    weights: [1, 1],
+  });
+}
+
 export function placeCardOnTarget(
   root: LayoutNode | null | undefined,
   sourceCardId: string,
@@ -223,11 +373,9 @@ export function placeCardOnTarget(
   const targetBefore = findSlotById(root, targetSlotId);
   if (!targetBefore) return normalizeTree(root);
 
-  // Dropping the sole card of a slot onto its own slot is a no-op.
   if (targetBefore.cardIds.length === 1 && targetBefore.cardIds[0] === sourceCardId) {
     return normalizeTree(root);
   }
-  // Dropping a tab from a multi-tab slot onto the center of the same slot just activates it.
   if (zone === "center" && targetBefore.cardIds.includes(sourceCardId)) {
     return setSlotActiveCard(root, targetSlotId, sourceCardId);
   }

@@ -3,12 +3,16 @@ import {
   addCardToBoard,
   collectTreeCardIds,
   dropIndicatorRect,
+  findNodeParent,
   findSlotByCard,
   normalizeTree,
+  placeCardOnCanvasEdge,
   placeCardOnTarget,
   removeCardFromTree,
+  reorderContainerChild,
   resetSplitWeights,
   setSlotActiveCard,
+  targetZoneAtPoint,
   updateSplitWeights,
   zoneForPointInRect,
   type LayoutNode,
@@ -18,21 +22,37 @@ import {
 describe("chalkboard-tree", () => {
   const rect: LayoutRect = { left: 100, top: 50, width: 400, height: 300 };
 
-  test("zoneForPointInRect classifies 5 Hana drop zones accurately", () => {
-    // Center anchor is (300, 50 + 300*0.42 = 176)
+  test("zoneForPointInRect and targetZoneAtPoint classify 5 Hana drop zones accurately", () => {
     expect(zoneForPointInRect(rect, 300, 176)).toBe("center");
-    expect(zoneForPointInRect(rect, 115, 176)).toBe("left");
-    expect(zoneForPointInRect(rect, 485, 176)).toBe("right");
-    expect(zoneForPointInRect(rect, 300, 60)).toBe("top");
-    expect(zoneForPointInRect(rect, 300, 340)).toBe("bottom");
+    expect(targetZoneAtPoint(rect, 300, 176)).toBe("center");
+    expect(targetZoneAtPoint(rect, 115, 176)).toBe("left");
+    expect(targetZoneAtPoint(rect, 485, 176)).toBe("right");
+    expect(targetZoneAtPoint(rect, 300, 60)).toBe("top");
+    expect(targetZoneAtPoint(rect, 300, 340)).toBe("bottom");
   });
 
-  test("dropIndicatorRect splits halves and insets center", () => {
-    expect(dropIndicatorRect(rect, "left")).toEqual({ left: 100, top: 50, width: 200, height: 300 });
-    expect(dropIndicatorRect(rect, "right")).toEqual({ left: 300, top: 50, width: 200, height: 300 });
-    expect(dropIndicatorRect(rect, "top")).toEqual({ left: 100, top: 50, width: 400, height: 150 });
-    expect(dropIndicatorRect(rect, "bottom")).toEqual({ left: 100, top: 200, width: 400, height: 150 });
-    expect(dropIndicatorRect(rect, "center")).toEqual({ left: 104, top: 54, width: 392, height: 292 });
+  test("dropIndicatorRect matches Hana 28px split strips and 18px-inset center merge", () => {
+    expect(dropIndicatorRect(rect, "left")).toEqual({ left: 108, top: 58, width: 28, height: 284 });
+    expect(dropIndicatorRect(rect, "right")).toEqual({ left: 464, top: 58, width: 28, height: 284 });
+    expect(dropIndicatorRect(rect, "top")).toEqual({ left: 108, top: 58, width: 384, height: 28 });
+    expect(dropIndicatorRect(rect, "bottom")).toEqual({ left: 108, top: 314, width: 384, height: 28 });
+    expect(dropIndicatorRect(rect, "center")).toEqual({ left: 118, top: 68, width: 364, height: 264 });
+  });
+
+  test("reorderContainerChild and placeCardOnCanvasEdge preserve weights and structure", () => {
+    let tree: LayoutNode | null = addCardToBoard(addCardToBoard(addCardToBoard(null, "c1"), "c2"), "c3");
+    expect(tree.kind).toBe("row");
+    const slot1 = findSlotByCard(tree, "c1")!;
+    const parentInfo = findNodeParent(tree, slot1.id)!;
+    expect(parentInfo.parent.id).toBe(tree.id);
+    expect(parentInfo.index).toBe(0);
+
+    tree = reorderContainerChild(tree, tree.id, slot1.id, 2);
+    expect(collectTreeCardIds(tree)).toEqual(["c2", "c3", "c1"]);
+
+    tree = placeCardOnCanvasEdge(tree, "c1", "bottom");
+    expect(tree?.kind).toBe("column");
+    expect(collectTreeCardIds(tree)).toEqual(["c2", "c3", "c1"]);
   });
 
   test("placeCardOnTarget splits, flattens same-axis rows, merges tabs, and unmerges", () => {
@@ -40,12 +60,10 @@ describe("chalkboard-tree", () => {
     expect(tree.kind).toBe("slot");
     const slot1Id = tree.id;
 
-    // Split right -> row [c1, c2]
     tree = placeCardOnTarget(tree, "c2", slot1Id, "right");
     expect(tree?.kind).toBe("row");
     expect(collectTreeCardIds(tree)).toEqual(["c1", "c2"]);
 
-    // Split c2 right -> flattens into 3-child row [c1, c2, c3]
     const slot2 = findSlotByCard(tree, "c2")!;
     tree = placeCardOnTarget(tree, "c3", slot2.id, "right");
     expect(tree?.kind).toBe("row");
@@ -53,24 +71,20 @@ describe("chalkboard-tree", () => {
       expect(tree.children.length).toBe(3);
     }
 
-    // Merge c3 into c1 center -> tabbed slot [c1, c3], active = c3
     const slot1After = findSlotByCard(tree, "c1")!;
     tree = placeCardOnTarget(tree, "c3", slot1After.id, "center");
     const merged = findSlotByCard(tree, "c3")!;
     expect(merged.cardIds).toEqual(["c1", "c3"]);
     expect(merged.activeCardId).toBe("c3");
 
-    // Switch tab to c1
     tree = setSlotActiveCard(tree, merged.id, "c1");
     expect(findSlotByCard(tree, "c1")?.activeCardId).toBe("c1");
 
-    // Unmerge c3 onto bottom of c2 -> creates nested column
     const slot2After = findSlotByCard(tree, "c2")!;
     tree = placeCardOnTarget(tree, "c3", slot2After.id, "bottom");
     expect(findSlotByCard(tree, "c1")?.cardIds).toEqual(["c1"]);
     expect(collectTreeCardIds(tree)).toEqual(["c1", "c2", "c3"]);
 
-    // Remove c2 & c3 -> unwraps back to single slot c1
     tree = removeCardFromTree(tree, "c2");
     tree = removeCardFromTree(tree, "c3");
     expect(tree?.kind).toBe("slot");
