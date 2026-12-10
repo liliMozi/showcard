@@ -22,7 +22,7 @@ import {
 describe("chalkboard-tree", () => {
   const rect: LayoutRect = { left: 100, top: 50, width: 400, height: 300 };
 
-  test("zoneForPointInRect and targetZoneAtPoint classify 5 Hana drop zones accurately", () => {
+  test("zoneForPointInRect and targetZoneAtPoint classify 5 drop zones accurately", () => {
     expect(zoneForPointInRect(rect, 300, 176)).toBe("center");
     expect(targetZoneAtPoint(rect, 300, 176)).toBe("center");
     expect(targetZoneAtPoint(rect, 115, 176)).toBe("left");
@@ -31,7 +31,7 @@ describe("chalkboard-tree", () => {
     expect(targetZoneAtPoint(rect, 300, 340)).toBe("bottom");
   });
 
-  test("dropIndicatorRect matches Hana 28px split strips and 18px-inset center merge", () => {
+  test("dropIndicatorRect matches 28px split strips and 18px-inset center merge", () => {
     expect(dropIndicatorRect(rect, "left")).toEqual({ left: 108, top: 58, width: 28, height: 284 });
     expect(dropIndicatorRect(rect, "right")).toEqual({ left: 464, top: 58, width: 28, height: 284 });
     expect(dropIndicatorRect(rect, "top")).toEqual({ left: 108, top: 58, width: 384, height: 28 });

@@ -144,13 +144,13 @@ func DetectAll(env Env) []HostStatus {
 	return []HostStatus{
 		{
 			ID:             "hana",
-			Name:           "小花 (HanaAgent)",
+			Name:           "Hana (HanaAgent)",
 			Detected:       hanaDetected,
 			Connected:      hanaDetected,
 			InlineMode:     "native-app",
 			InlineLabel:    "内置无限黑板 App（与会话内卡片零冲突）",
 			ConfigPath:     hanaDir,
-			Snippet:        "小花内置 showcard-board 应用，启动 Showcard 后自动连通无限黑板（无需配置 MCP）。",
+			Snippet:        "Hana 内置 showcard-board 应用，启动 Showcard 后自动连通无限黑板（无需配置 MCP）。",
 			CanAutoInstall: false,
 		},
 		{
@@ -208,7 +208,7 @@ func Install(env Env, hostID string) (string, error) {
 	}
 	switch hostID {
 	case "hana":
-		return "小花已内置无限黑板桥接 App（showcard-board），启动 Showcard 后自动连通，无需额外配置", nil
+		return "Hana 已内置无限黑板桥接 App（showcard-board），启动 Showcard 后自动连通，无需额外配置", nil
 
 	case "antigravity":
 		base := filepath.Join(env.HomeDir, ".gemini", "config", "plugins", "showcard")

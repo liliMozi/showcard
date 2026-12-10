@@ -91,13 +91,13 @@ func TestHostsDetectInstallAndUninstallInTempDir(t *testing.T) {
 		t.Fatalf("desktop package.json missing dsh-showcard dependency:\n%s", string(desktopPkgBytes))
 	}
 
-	// Verify Antigravity-only ui-mockup skill & logo (and zero AGENTS.md files, and no ui-mockup leaked into Codex/Claude/DSH)
+	// Verify Antigravity-only ui-mockup skill & logo (and no unexpected rule files, and no ui-mockup leaked into Codex/Claude/DSH)
 	agyDir := filepath.Join(home, ".gemini", "config", "plugins", "showcard")
 	if !fileExists(filepath.Join(agyDir, "assets", "logo.svg")) || !fileExists(filepath.Join(agyDir, "skills", "ui-mockup", "SKILL.md")) {
 		t.Fatalf("antigravity plugin missing logo.svg or ui-mockup skill")
 	}
 	if fileExists(filepath.Join(agyDir, "rules", "AGENTS.md")) {
-		t.Fatalf("antigravity plugin must not create AGENTS.md")
+		t.Fatalf("antigravity plugin must not create unexpected rule files")
 	}
 	if fileExists(filepath.Join(home, ".codex", "skills", "ui-mockup", "SKILL.md")) {
 		t.Fatalf("ui-mockup skill must stay Antigravity-only")

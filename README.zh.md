@@ -15,6 +15,7 @@
 | 验证自己的实现 | [测试与适配器指南](guides/testing.zh.md) |
 | 教 Agent 重复制作某类卡片 | [Recipe Creator](creator/README.zh.md) |
 | 阅读规范性契约 | [规范 1.0](spec/1.0.md) |
+| 使用跨 Agent 桌面伴侣应用 | [Showcard Desktop](desktop/README.md) · [Releases](https://github.com/liliMozi/showcard/releases) |
 
 ## 运行完整示例
 
@@ -50,9 +51,10 @@ npm test
 | `reference/` | 纯 ES 模块的最小 L1 宿主垫层 |
 | `conformance/` | 第 9 章的测试：卡片文件的静态检查、L0 无害性运行、注入层的糖等价矩阵，以及一套宿主探针 |
 | `creator/` | 配方创建器：一份卡片技能（第 8 章），访谈用户并把答案做成一个配方包 |
+| `desktop/` | 跨 Agent Showcard 桌面伴侣应用（单二进制 MCP Apps 服务、无限黑板、收藏陈列、独立拆窗与内置配方商店） |
 
 ## 许可
 
 - 规范：[CC BY 4.0](LICENSE-SPEC)。
-- 代码：[MIT](LICENSE-CODE)。
+- 代码：[Apache-2.0](LICENSE-CODE)。
 - 示例与素材：[署名与许可](docs/credits.html)。

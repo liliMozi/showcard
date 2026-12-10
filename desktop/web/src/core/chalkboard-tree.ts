@@ -46,7 +46,7 @@ export function centerHalf(size: number): number {
 }
 
 /**
- * Exact Hana 5-zone drop geometry:
+ * 5-zone drop geometry:
  * - Inner box centered horizontally and anchored at 42% height -> "center" (merge into tabbed slot)
  * - Outer ring -> closest edge ("left" | "right" | "top" | "bottom")
  */
@@ -70,7 +70,7 @@ export function zoneForPointInRect(rect: LayoutRect, x: number, y: number): Drop
 }
 
 /**
- * Exact Hana targetZoneAtPoint: returns "center" inside center box, or closest edge
+ * targetZoneAtPoint: returns "center" inside center box, or closest edge
  * when within LEAF_EDGE_BAND_PX + DROP_INDICATOR_INSET_PX (48px), else null.
  */
 export function targetZoneAtPoint(rect: LayoutRect, x: number, y: number): DropZone | null {
@@ -91,7 +91,7 @@ export function targetZoneAtPoint(rect: LayoutRect, x: number, y: number): DropZ
 }
 
 /**
- * Exact Hana surfaceOuterEdgeMatch: detects pointer in outer 24px band of canvas
+ * surfaceOuterEdgeMatch: detects pointer in outer 24px band of canvas
  * perpendicular to root split axis (or any edge when root is a single slot).
  */
 export function surfaceOuterEdgeMatch(
@@ -135,7 +135,7 @@ function insetRect(rect: LayoutRect, insetPx: number): LayoutRect {
 }
 
 /**
- * Exact Hana DropIndicator geometry:
+ * DropIndicator geometry:
  * - left/right/top/bottom: 28px thick strip inset 8px from target rect
  * - center (merge): full rect inset 18px
  */

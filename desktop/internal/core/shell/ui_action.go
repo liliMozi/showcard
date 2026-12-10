@@ -245,8 +245,8 @@ window.__showcardCreateUiActionRunner = function (getRoot) {
     }
     var low = name.toLowerCase();
     if (low.indexOf('antigravity') >= 0) return { name: name, color: '#4E729A' };
-    if (low.indexOf('小花') >= 0 || low.indexOf('hana') >= 0 || low.indexOf('小雨') >= 0) return { name: name, color: '#C96A61' };
-    if (low.indexOf('codex') >= 0 || low.indexOf('湘伦') >= 0) return { name: name, color: '#4A886C' };
+    if (low.indexOf('hana') >= 0) return { name: name, color: '#C96A61' };
+    if (low.indexOf('codex') >= 0) return { name: name, color: '#4A886C' };
     if (low.indexOf('deepseek') >= 0 || low.indexOf('dsh') >= 0) return { name: name, color: '#8468A6' };
     if (low.indexOf('claude') >= 0) return { name: name, color: '#C28246' };
     var hash = 0;

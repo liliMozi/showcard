@@ -44,7 +44,7 @@ export interface ShowcardAdapter {
   reorderPages(fromIndex: number, toIndex: number): Promise<BoardDocument>;
   moveCardToPage(cardId: string, fromPageId: string, toPageId: string): Promise<BoardDocument>;
   createPageWithCard(cardId: string, fromPageId: string, name?: string): Promise<{ board: BoardDocument; page: BoardPage }>;
-  // Evergarden Collection piles
+  // Collection piles
   createFolder(name: string, cardIds?: string[]): Promise<BoardDocument>;
   renameFolder(folderId: string, name: string): Promise<BoardDocument>;
   setFolderCollapsed(folderId: string, collapsed: boolean): Promise<BoardDocument>;

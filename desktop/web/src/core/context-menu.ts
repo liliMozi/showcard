@@ -1,4 +1,4 @@
-// Hana / Evergarden custom context menu & WKWebView-native inline prompt.
+// Custom context menu & WKWebView-native inline prompt.
 // Replaces WebKit's default Reload / Inspect Element menu across all Showcard surfaces.
 
 export type HanaMenuEntry =

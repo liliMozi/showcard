@@ -52,7 +52,7 @@ type Page struct {
 	Root  *LayoutNode `json:"root"`
 }
 
-// Folder is a user-organized collapsible stack in the Evergarden Collection view.
+// Folder is a user-organized collapsible stack in the Collection view.
 type Folder struct {
 	ID        string   `json:"id"`
 	Name      string   `json:"name"`
@@ -498,7 +498,7 @@ func (s *Store) CreatePageWithCard(cardID, fromPageID, name string) (Page, Docum
 	return clonePage(p), cp, nil
 }
 
-// ─── Collection Evergarden Messy-Stack Operations ────────────────────────────
+// ─── Collection Messy-Stack Operations ────────────────────────────
 
 // CreateFolder creates a new folder stack in Collection, moving initialCardIDs into it.
 func (s *Store) CreateFolder(name string, initialCardIDs []string) (Folder, Document, error) {

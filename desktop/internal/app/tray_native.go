@@ -64,7 +64,7 @@ type nativeTrayPalette struct {
 	cardRGB   [3]uint8
 }
 
-// resolveNativeTrayPalette mirrors Evergarden's exact Warm Paper / Midnight tokens.
+// resolveNativeTrayPalette defines the Warm Paper / Midnight palette tokens.
 func resolveNativeTrayPalette(dark bool) nativeTrayPalette {
 	if dark {
 		return nativeTrayPalette{
@@ -136,7 +136,7 @@ type nativeTrayViewOpts struct {
 }
 
 // squirclePath builds an Apple-style continuous-curvature rounded rectangle
-// matching Evergarden's native GPU tray card.
+// for the native GPU tray card.
 func squirclePath(r ui.Rect, radius float32) *ui.Path {
 	var p ui.Path
 	if r.W <= 0 || r.H <= 0 {

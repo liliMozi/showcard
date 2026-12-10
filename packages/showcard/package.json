@@ -2,7 +2,7 @@
   "name": "showcard",
   "version": "0.9.2",
   "description": "CLI for the showcard specification: validate card files, run the conformance probe suite against a host adapter, and smoke-mount a card in a headless reference host.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=22"

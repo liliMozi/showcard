@@ -1,5 +1,5 @@
-// Evergarden messy-stack geometry & WAAPI spring FLIP helpers.
-// Ported faithfully from Evergarden (`src/messy-stack.ts`): mess = 1.0, hover spread = 0.3.
+// Collection messy-stack geometry & WAAPI spring FLIP helpers.
+// Deterministic messy-stack layout: mess = 1.0, hover spread = 0.3.
 
 export interface MessyStackPose {
   rotate: number;

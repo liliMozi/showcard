@@ -111,7 +111,7 @@ func TestMultiAgentEnsembleAndBoardDiscovery(t *testing.T) {
 	t0 := time.Now()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	for _, agent := range []string{"湘伦", "小雨"} {
+	for _, agent := range []string{"Codex", "Hana"} {
 		go func(name string) {
 			defer wg.Done()
 			out, derr := srv.actions.Dispatch(ctx, c.ID, map[string]any{"action": "click_sequence", "agentName": name}, nil)

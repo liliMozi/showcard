@@ -116,7 +116,7 @@ html[data-theme="dark"] {
 }
 `
 
-// HanaThemeCSS provides the Evergarden/Hana warm-paper and midnight CSS token system + editorial defaults.
+// HanaThemeCSS provides the warm-paper and midnight CSS token system + editorial defaults.
 const HanaThemeCSS = HanaThemeVarsCSS + `
 * { box-sizing: border-box; }
 .sc-doc {

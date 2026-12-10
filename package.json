@@ -2,7 +2,7 @@
   "name": "showcard-spec",
   "private": true,
   "description": "Open specification, reference host and conformance tools for HTML-first interactive card packages",
-  "license": "(MIT AND CC-BY-4.0)",
+  "license": "(Apache-2.0 AND CC-BY-4.0)",
   "homepage": "https://showcard.org",
   "type": "module",
   "scripts": {

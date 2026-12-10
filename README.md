@@ -16,6 +16,7 @@ guides and conformance tools.
 | Check your implementation | [Testing and adapter guide](guides/testing.md) |
 | Teach an Agent a reusable card recipe | [Recipe Creator](creator/README.md) |
 | Read the normative contract | [Specification 1.0](spec/1.0.en.md) |
+| Run the cross-agent desktop companion app | [Showcard Desktop](desktop/README.md) · [Releases](https://github.com/liliMozi/showcard/releases) |
 
 ## Run a complete example
 
@@ -54,9 +55,10 @@ and adapter usage.
 | `reference/` | A minimal L1 host shim in plain ES modules |
 | `conformance/` | The tests behind chapter 9: static checks on a card file, an L0 harmlessness run, a sugar equivalence matrix for an injection layer, and a probe suite for a host |
 | `creator/` | The Recipe Creator: a card skill (chapter 8) that interviews someone and builds a recipe package out of the answers |
+| `desktop/` | Cross-agent Showcard Desktop companion app (MCP Apps server, Infinity Chalkboard, Collection view, detached card windows, and built-in Recipe Store) |
 
 ## License
 
 - Specification: [CC BY 4.0](LICENSE-SPEC).
-- Code: [MIT](LICENSE-CODE).
+- Code: [Apache-2.0](LICENSE-CODE).
 - Examples and artwork: [Credits & licenses](docs/credits.html).

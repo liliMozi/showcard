@@ -432,7 +432,7 @@ func CanonicalSourceAgent(raw string) string {
 		return "claude"
 	case strings.Contains(s, "dsh") || strings.Contains(s, "deepseek"):
 		return "dsh"
-	case strings.Contains(s, "hana") || strings.Contains(s, "小花"):
+	case strings.Contains(s, "hana"):
 		return "hana"
 	default:
 		return ""

@@ -11,7 +11,7 @@ export interface SourceAgentMeta {
 export function normalizeSourceAgentId(raw?: string | null): CanonicalAgentId | null {
   const s = (raw ?? "").trim().toLowerCase();
   if (!s || s === "mcp") return null;
-  if (s.includes("hana") || s.includes("小花")) return "hana";
+  if (s.includes("hana")) return "hana";
   if (s.includes("antigravity") || s.includes("exa-")) return "antigravity";
   if (s.includes("codex") || s.includes("chatgpt") || s.includes("openai")) return "codex";
   if (s.includes("claude")) return "claude";
@@ -27,7 +27,7 @@ export function resolveSourceAgentMeta(
   if (!id) return null;
   switch (id) {
     case "hana":
-      return { id, label: "小花", avatarUrl: "/ui/assets/agent_avatars/hana.png" };
+      return { id, label: "Hana", avatarUrl: "/ui/assets/agent_avatars/hana.png" };
     case "antigravity":
       return { id, label: "Antigravity", avatarUrl: "/ui/assets/agent_avatars/antigravity.png" };
     case "codex":

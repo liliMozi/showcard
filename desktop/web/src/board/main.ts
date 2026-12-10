@@ -191,7 +191,7 @@ function renderAll(): void {
   }
 }
 
-/* ─── Exact Hana PageNavigator (PageNavigator.tsx + NavigationMotion) ──────── */
+/* ─── PageNavigator with spring indicator motion ──────── */
 
 interface NavFlipSnapshot {
   rects: Map<string, DOMRect>;
@@ -397,7 +397,7 @@ function renderPageNav(): void {
   track.appendChild(items);
   pageNavEl.appendChild(track);
 
-  // Trailing ... (MoreMenuIcon) opening exact Hana PageGrid popover
+  // Trailing ... (MoreMenuIcon) opening PageGrid popover
   const moreBtn = document.createElement("button");
   moreBtn.type = "button";
   moreBtn.className = "page-more";
@@ -515,7 +515,7 @@ function renderPageGridPopover(pages: readonly BoardPage[], activePageId: string
       cell.appendChild(rem);
     }
 
-    // Pointer-drag cell reorder inside PageGrid (matching PageNavigator.tsx onCellPointerDown)
+    // Pointer-drag cell reorder inside PageGrid (onCellPointerDown pointer interaction)
     let didDrag = false;
     cell.addEventListener("pointerdown", (down) => {
       if (down.button !== 0) return;
@@ -643,7 +643,7 @@ function renderPageGridPopover(pages: readonly BoardPage[], activePageId: string
   return grid;
 }
 
-/* ─── Exact Hana Chalkboard Avoidance, Lift & FLIP Engine ──────────────────── */
+/* ─── Chalkboard Avoidance, Lift & FLIP Engine ──────────────────── */
 
 interface FrozenSlot {
   el: HTMLElement;
@@ -1796,7 +1796,7 @@ function bindHanaCardDrag(
         }
       }
 
-      // Lift the ACTUAL card shell (exact Hana layout-card-drag.ts lift())
+      // Lift the ACTUAL card shell (tile drag lift())
       cancelElementAnimations(shellEl);
       const s = shellEl.style;
       s.position = "fixed";
@@ -2030,7 +2030,7 @@ function bindHanaCardDrag(
   });
 }
 
-/* ─── Mode B: Full-Window Evergarden Collection Page ───────────────────────── */
+/* ─── Mode B: Full-Window Collection Page ───────────────────────── */
 
 function renderCollectionView(): void {
   mainStageEl.innerHTML = "";

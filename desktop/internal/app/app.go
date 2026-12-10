@@ -81,7 +81,7 @@ func reconcileExistingDaemon(dataDir, exePath string, background bool) bool {
 	return false
 }
 
-// Start initializes core stores, local HTTP server, tray, and Evergarden-style window lifecycle.
+// Start initializes core stores, local HTTP server, tray, and tray-resident window lifecycle.
 func Start(dataDir, exePath string) (*App, error) {
 	background := os.Getenv("SHOWCARD_BACKGROUND") == "1"
 	if reconcileExistingDaemon(dataDir, exePath, background) {
@@ -181,7 +181,7 @@ func Start(dataDir, exePath string) (*App, error) {
 		}
 	})
 
-	// Evergarden tray-resident lifecycle: keep running quietly when all windows close.
+	// Tray-resident lifecycle: keep running quietly when all windows close.
 	mygo.App.OnWindowAllClosed(func() {})
 	mygo.App.OnActivate(func(_ bool) { a.OpenBoard() })
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
@@ -200,7 +200,7 @@ func Start(dataDir, exePath string) (*App, error) {
 		_ = a.srv.Close()
 	})
 
-	// Evergarden-style native GPU-drawn mygo/ui tray flyout (zero NSMenu, zero WebView cold start).
+	// Native GPU-drawn mygo/ui tray flyout (zero NSMenu, zero WebView cold start).
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		ID:             "showcard-main",
 		Icon:           buildTrayIconPNG(),

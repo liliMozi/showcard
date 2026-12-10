@@ -796,7 +796,7 @@ func toolDefinitions() []map[string]any {
 					"durationMs":      map[string]any{"type": "number"},
 					"scrollX":         map[string]any{"type": "number"},
 					"scrollY":         map[string]any{"type": "number"},
-					"agentName":       map[string]any{"type": "string", "description": "Display name of the acting agent for colored click ripple & badge attribution (e.g. 'Antigravity', '小花', '湘伦')."},
+					"agentName":       map[string]any{"type": "string", "description": "Display name of the acting agent for colored click ripple & badge attribution (e.g. 'Antigravity', 'Codex', 'Hana')."},
 					"agentColor":      map[string]any{"type": "string", "description": "Optional hex color override (e.g. '#4E729A') for click ripple & key highlight."},
 					"startAtUnixMs":   map[string]any{"type": "number", "description": "Optional future wall-clock Unix epoch timestamp in ms (up to 30s ahead) to start click_sequence on an exact agreed millisecond across multiple agents."},
 				},

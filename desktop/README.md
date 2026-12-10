@@ -4,10 +4,10 @@ A lightweight, single-binary cross-agent **Showcard** companion app built with G
 
 ## Architecture
 
-- **Infinity Chalkboard (`无限黑板`) & Collection Shell**: Menu-bar resident tray app with warm-paper / midnight dual themes, multi-page drag-and-tile Infinity Chalkboard, Evergarden-style Collection piles, built-in **Recipe Store**, Coding Agent setup hub, and frameless detached card windows with cameo provenance avatars.
+- **Infinity Chalkboard (`无限黑板`) & Collection Shell**: Menu-bar resident tray app with warm-paper / midnight dual themes, multi-page drag-and-tile Infinity Chalkboard, messy-stack Collection piles, built-in **Recipe Store**, Coding Agent setup hub, and frameless detached card windows with cameo provenance avatars.
 - **Strict Per-App Privacy vs. Shared Chalkboard**: Ephemeral cards summoned inside an Agent's chat (`show_card`) remain private to the summoning app (`SHOWCARD_HOST_ID`) until explicitly docked onto **无限黑板** (`收到黑板` / `card_fork_to_board` / `dock-back`). Only cards on **无限黑板** are returned by `list_board_cards` and open to cross-agent collaboration.
 - **Multi-Agent Live Interaction (`card_action`)**: Authorized Agents can inspect visible controls (`describe_elements`) and drive live cards (`click_element`, polyphonic `click_sequence` with `startAtUnixMs` duet sync, `type_text`, `drag_element`, `press_key`) with per-agent colored contact ripples and badges.
-- **Single-Binary MCP Apps & Native Bridge Plane**: Running `showcard-desktop mcp` or `showcard-desktop ctl ...` uses pure Go stdlib before any GUI initialization, serving `ui://showcard/card-v2.html` (`text/html;profile=mcp-app`) to **Antigravity**, **Codex**, **Claude Code**, and **DeepSeek Harness**, while **HanaAgent (小花)** connects natively via its built-in `showcard-board` v2 App with zero conflict against Hana's internal `show_card` / `ui_action`.
+- **Single-Binary MCP Apps & Native Bridge Plane**: Running `showcard-desktop mcp` or `showcard-desktop ctl ...` uses pure Go stdlib before any GUI initialization, serving `ui://showcard/card-v2.html` (`text/html;profile=mcp-app`) to **Antigravity**, **Codex**, **Claude Code**, and **DeepSeek Harness**, while **HanaAgent** connects natively via its built-in `showcard-board` v2 App with zero conflict against Hana's internal `show_card` / `ui_action`.
 
 ## Build & Test
 

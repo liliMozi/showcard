@@ -1,4 +1,4 @@
-/* Continuous-curvature squircle corners for WKWebView (ported from Evergarden).
+/* Continuous-curvature squircle corners for WKWebView.
  * Uses clip-path: shape() superellipse(2) cubic Bezier approximation (1.8409R / 0.1499R).
  */
 

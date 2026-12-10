@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Showcard app icon generator (Evergarden sibling geometry).
+"""Showcard app icon generator (macOS squircle geometry, breakout-card safe).
 
-Input:  resources/icon-source.png           (square, full-bleed seal-blue + centered warm-paper disc)
+Input:  resources/icon-source.png           (square, full-bleed seal-blue + centered medallion & breakout cards)
 Output: resources/icon.png                  1024x1024 Apple squircle RGBA with soft drop shadow
         resources/AppIcon.icon/             Icon Composer document for macOS (actool)
         resources/AppIcon.icns              macOS .icns icon bundle (iconutil)
-        internal/panel/brand_mark.png       144x144 circular titlebar medallion
 """
 
 import json
@@ -23,9 +22,8 @@ SOURCE = ROOT / "resources/icon-source.png"
 ICON_DIR = ROOT / "resources/AppIcon.icon"
 PNG_OUT = ROOT / "resources/icon.png"
 ICNS_OUT = ROOT / "resources/AppIcon.icns"
-MARK_OUT = ROOT / "internal/panel/brand_mark.png"
 
-# Apple macOS icon grid (exact Evergarden fitted constants)
+# Apple macOS icon grid (fitted squircle constants)
 CANVAS = 1024
 BODY = 824
 MARGIN = (CANVAS - BODY) // 2
@@ -36,12 +34,13 @@ SHADOW_DY = 8
 SHADOW_BLUR = 24
 SHADOW_OPACITY = 0.28
 
-DISC_SCALE = 0.90
-BG_TOLERANCE = 24
+DISC_SCALE = 1.00
+MIN_SQUIRCLE_INSET = 38  # px minimum blue margin inside the 824px squircle edge
+CARD_LIFT_DY = 6
+CARD_LIFT_BLUR = 14
+CARD_LIFT_OPACITY = 0.18
+BG_TOLERANCE = 34
 BG_SEED = 20261210
-
-MARK_PX = 144
-MARK_SS = 8
 
 
 def squircle_polygon(x0, y0, size, extent, ctrl, steps=96):
@@ -106,13 +105,39 @@ def disc_mask(src):
     return inside, bg
 
 
+def fit_foreground_scale(alpha):
+    """Ensure the foreground (including breakout card corners) stays cleanly inside the squircle."""
+    safe_body = BODY - 2 * MIN_SQUIRCLE_INSET
+    safe_margin = MARGIN + MIN_SQUIRCLE_INSET
+    safe_extent = CORNER_EXTENT * (safe_body / BODY)
+    safe_mask = np.asarray(squircle_alpha(CANVAS, safe_margin, safe_body, extent=safe_extent)) >= 128
+
+    scale = DISC_SCALE
+    for _ in range(25):
+        side = round(CANVAS * scale)
+        resized = alpha.resize((side, side), Image.LANCZOS)
+        placed = Image.new("L", (CANVAS, CANVAS), 0)
+        off = (CANVAS - side) // 2
+        placed.paste(resized, (off, off))
+        # Map placed 1024 canvas onto the 824 squircle body inside the 1024 output grid
+        in_body = placed.resize((BODY, BODY), Image.LANCZOS)
+        grid = Image.new("L", (CANVAS, CANVAS), 0)
+        grid.paste(in_body, (MARGIN, MARGIN))
+        fg = np.asarray(grid) > 16
+        if not np.any(fg & ~safe_mask):
+            return scale
+        scale -= 0.015
+    sys.exit("foreground breakout pixels could not fit inside safe squircle margin")
+
+
 def build_layers(src):
     alpha, bg = disc_mask(src)
     resample = Image.LANCZOS
 
     card_layer = src.convert("RGBA")
     card_layer.putalpha(alpha)
-    side = round(CANVAS * DISC_SCALE)
+    scale = fit_foreground_scale(alpha)
+    side = round(CANVAS * scale)
     small = card_layer.resize((side, side), resample)
     card_out = Image.new("RGBA", (CANVAS, CANVAS), (0, 0, 0, 0))
     off = (CANVAS - side) // 2
@@ -127,23 +152,23 @@ def build_layers(src):
     c = (np.asarray(cover) > 0)[..., None]
     base = np.where(c, fill, arr).astype(np.uint8)
     base_out = Image.fromarray(base).resize((CANVAS, CANVAS), resample)
-    return base_out, card_out, bg
-
-
-def cut_brand_mark(src, inside, size=MARK_PX):
-    ys, xs = np.nonzero(np.asarray(inside) > 127)
-    cx, cy = float(xs.mean()), float(ys.mean())
-    r = float(np.sqrt(len(xs) / np.pi)) * 0.96
-    box = (cx - r, cy - r, cx + r, cy + r)
-    mark = src.convert("RGB").resize((size, size), Image.LANCZOS, box=box).convert("RGBA")
-    big = Image.new("L", (size * MARK_SS, size * MARK_SS), 0)
-    ImageDraw.Draw(big).ellipse((0, 0, size * MARK_SS - 1, size * MARK_SS - 1), fill=255)
-    mark.putalpha(big.resize((size, size), Image.BOX))
-    return mark
+    return base_out, card_out, bg, scale
 
 
 def squircle_icon(base, card_layer):
-    flat = Image.alpha_composite(base.convert("RGBA"), card_layer).convert("RGB")
+    # Subtle tactile lift shadow under the foreground medallion + breakout card
+    fg_alpha = card_layer.split()[3]
+    lift_alpha = ImageChops.offset(fg_alpha, 0, CARD_LIFT_DY).filter(
+        ImageFilter.GaussianBlur(CARD_LIFT_BLUR / 2)
+    )
+    lift_alpha = lift_alpha.point(lambda v: round(v * CARD_LIFT_OPACITY))
+    lift_shadow = Image.new("RGBA", (CANVAS, CANVAS), (18, 36, 52, 0))
+    lift_shadow.putalpha(lift_alpha)
+
+    flat = Image.alpha_composite(
+        Image.alpha_composite(base.convert("RGBA"), lift_shadow),
+        card_layer,
+    ).convert("RGB")
     body = flat.resize((BODY, BODY), Image.LANCZOS)
     mask = squircle_alpha(CANVAS, MARGIN, BODY)
     tile = Image.new("RGBA", (CANVAS, CANVAS), (0, 0, 0, 0))
@@ -185,15 +210,23 @@ def build_icns(png_img, out_path):
 
 
 def main():
-    src = Image.open(SOURCE).convert("RGB")
+    src_path = Path(sys.argv[1]) if len(sys.argv) > 1 else SOURCE
+    preview_out = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+
+    src = Image.open(src_path).convert("RGB")
     if src.size[0] != src.size[1]:
         side = min(src.size)
         left = (src.size[0] - side) // 2
         top = (src.size[1] - side) // 2
         src = src.crop((left, top, left + side, top + side))
 
-    inside, _ = disc_mask(src)
-    base, card_layer, bg = build_layers(src)
+    base, card_layer, bg, scale = build_layers(src)
+    sq = squircle_icon(base, card_layer)
+
+    if preview_out is not None:
+        save_png(sq, preview_out)
+        print(f"preview wrote {preview_out} (scale={scale:.3f})")
+        return
 
     if ICON_DIR.exists():
         shutil.rmtree(ICON_DIR)
@@ -220,11 +253,9 @@ def main():
     }
     (ICON_DIR / "icon.json").write_text(json.dumps(icon_json, indent=2) + "\n")
 
-    sq = squircle_icon(base, card_layer)
     save_png(sq, PNG_OUT)
     build_icns(sq, ICNS_OUT)
-    save_png(cut_brand_mark(src, inside), MARK_OUT)
-    print("wrote", PNG_OUT.relative_to(ROOT), ICNS_OUT.relative_to(ROOT), ICON_DIR.relative_to(ROOT), MARK_OUT.relative_to(ROOT))
+    print(f"wrote {PNG_OUT.relative_to(ROOT)} {ICNS_OUT.relative_to(ROOT)} {ICON_DIR.relative_to(ROOT)} (scale={scale:.3f})")
 
 
 if __name__ == "__main__":

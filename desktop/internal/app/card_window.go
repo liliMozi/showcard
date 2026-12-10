@@ -26,7 +26,7 @@ type hiddenAudioEntry struct {
 	timer *time.Timer
 }
 
-// cardWindowManager owns frameless WebView detached Showcard windows (zero traffic lights, complete Hana 7-btn chrome).
+// cardWindowManager owns frameless WebView detached Showcard windows (zero traffic lights, custom frameless card chrome).
 type cardWindowManager struct {
 	mu          sync.Mutex
 	open        map[string]*detachedEntry
@@ -161,7 +161,7 @@ func (m *cardWindowManager) openCard(cardID string, inactive bool) {
 		BackgroundColor:   bgHex,
 		AlwaysOnTop:       st.AlwaysOnTop,
 		TitleBarStyle:     mygo.TitleBarHidden,
-		HideWindowButtons: true, // Zero macOS traffic lights — custom-drawn Hana chrome only.
+		HideWindowButtons: true, // Zero macOS traffic lights — custom-drawn frameless chrome only.
 		Hidden:            noFocus || inactive,
 		StateKey:          "card-" + c.ID,
 		Page:              defaultPageOptions(),

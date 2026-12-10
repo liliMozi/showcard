@@ -90,31 +90,6 @@ input:focus-visible {
   padding: 0 14px 0 80px;
 }
 
-.titlebar-brand {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  pointer-events: none;
-}
-
-.titlebar-brand img {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: block;
-}
-
-.titlebar-brand span {
-  font-family: var(--font-serif);
-  font-size: 14.5px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  color: var(--text);
-}
 
 .titlebar-actions {
   --app-region: no-drag;
@@ -124,7 +99,7 @@ input:focus-visible {
   gap: 2px;
 }
 
-/* ─── Hana 28×28 Quiet Icon Button (Titlebar & Detached Chrome) ────────────── */
+/* ─── 28×28 Quiet Icon Button (Titlebar & Detached Chrome) ─────────────────── */
 
 .chrome-btn {
   --app-region: no-drag;
@@ -227,7 +202,7 @@ input:focus-visible {
   padding: 20px 22px 28px 22px;
 }
 
-/* ─── Hana Buttons (Zero 999px pills, --radius-card / --radius-input) ──────── */
+/* ─── Action Buttons (Zero 999px pills, --radius-card / --radius-input) ──────── */
 
 .hana-btn {
   position: relative;
@@ -488,7 +463,7 @@ input:focus-visible {
   height: 12px;
 }
 
-/* ─── Evergarden Messy-Stack Folder (Collapsed & Expanded) ─────────────────── */
+/* ─── Messy-Stack Folder (Collapsed & Expanded) ────────────────────────────── */
 
 .folder-tile-wrap,
 .pile-wrap {
@@ -1071,7 +1046,7 @@ input:focus-visible {
   transform: translateX(14px);
 }
 
-/* ─── Detached Card Window (Zero Traffic Lights, Complete Hana 7-Btn Chrome) ── */
+/* ─── Detached Card Window (Zero Traffic Lights, Frameless Card Chrome) ── */
 
 .detached-titlebar {
   --app-region: drag;
@@ -1189,7 +1164,7 @@ input:focus-visible {
   transform: translateX(-50%) translateY(0);
 }
 
-/* ─── Hana / Evergarden Custom Context Menu ────────────────────────────────── */
+/* ─── Custom Context Menu ──────────────────────────────────────────────────── */
 
 .hana-menu {
   position: fixed;

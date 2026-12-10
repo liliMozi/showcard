@@ -39,7 +39,7 @@ func BuiltinCatalog() []Recipe {
 		{
 			ID:        "hana-folio-comparison",
 			Name:      "花笺 · 对比卡",
-			Summary:   "小花官方多维对比卡片：暖纸衬线标题 + 清晰对比表 + 结论收束，适合文章摘录与方案比较",
+			Summary:   "Hana Official多维对比卡片：暖纸衬线标题 + 清晰对比表 + 结论收束，适合文章摘录与方案比较",
 			Category:  CategoryReading,
 			Author:    "Hana Folio",
 			Version:   "1.0.0",
@@ -47,7 +47,7 @@ func BuiltinCatalog() []Recipe {
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "花笺", "对比表", "阅读"},
+			Tags:      []string{"Hana", "花笺", "对比表", "阅读"},
 			Instructions: `Official Hana Folio Comparison card. Cast directly with show_card({ title, recipeId: "hana-folio-comparison", state }) — do NOT pass html.
 Required state fields:
 - uiLanguage: "zh" | "zh-TW" | "en" | "ja" | "ko"
@@ -83,7 +83,7 @@ Do not include unknown fields; the card validator strictly checks every key.`,
 		{
 			ID:        "hana-folio-overview",
 			Name:      "花笺 · 概览卡",
-			Summary:   "小花官方结构化概览卡片：导语、分节正文、要点列表、表格与来源引用一体成篇",
+			Summary:   "Hana Official结构化概览卡片：导语、分节正文、要点列表、表格与来源引用一体成篇",
 			Category:  CategoryReading,
 			Author:    "Hana Folio",
 			Version:   "1.0.0",
@@ -91,7 +91,7 @@ Do not include unknown fields; the card validator strictly checks every key.`,
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "花笺", "摘要", "阅读"},
+			Tags:      []string{"Hana", "花笺", "摘要", "阅读"},
 			Instructions: `Official Hana Folio Overview card. Cast directly with show_card({ title, recipeId: "hana-folio-overview", state }) — do NOT pass html.
 Required state fields:
 - uiLanguage: "zh" | "zh-TW" | "en" | "ja" | "ko"
@@ -109,7 +109,7 @@ Do not include unknown fields.`,
 			SampleState: map[string]any{
 				"uiLanguage": "zh",
 				"subtitle":   "Hana Folio · 信息概览",
-				"title":      "为什么小花卡片在聊天流里读起来像纸页",
+				"title":      "为什么Hana卡片在聊天流里读起来像纸页",
 				"lead":       "克制的暖纸底色、衬线标题与清晰的信息层级，把长回复变成一眼扫完的阅读卡片。",
 				"sections": []map[string]any{
 					{
@@ -142,7 +142,7 @@ Do not include unknown fields.`,
 		{
 			ID:        "hana-folio-timeline",
 			Name:      "花笺 · 时间线卡",
-			Summary:   "小花官方阶段与事件脉络卡片：清晰串联里程碑、发布路线或复盘时间轴",
+			Summary:   "Hana Official阶段与事件脉络卡片：清晰串联里程碑、发布路线或复盘时间轴",
 			Category:  CategoryReading,
 			Author:    "Hana Folio",
 			Version:   "1.0.0",
@@ -150,7 +150,7 @@ Do not include unknown fields.`,
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "花笺", "时间线", "路线图"},
+			Tags:      []string{"Hana", "花笺", "时间线", "路线图"},
 			Instructions: `Official Hana Folio Timeline card. Cast directly with show_card({ title, recipeId: "hana-folio-timeline", state }) — do NOT pass html.
 Required state fields:
 - uiLanguage: "zh" | "zh-TW" | "en" | "ja" | "ko"
@@ -165,7 +165,7 @@ Do not include unknown fields.`,
 				"title":      "一张卡片从聊天流走到桌面的四步",
 				"lead":       "同一张卡片实体在聊天、拆窗与导出之间无缝流转。",
 				"events": []map[string]any{
-					{"label": "第一步", "title": "加载小花配方", "body": "Coding Agent 通过 MCP 读取已安装的花笺或魔法卡片规范。"},
+					{"label": "第一步", "title": "加载Hana配方", "body": "Coding Agent 通过 MCP 读取已安装的花笺或魔法卡片规范。"},
 					{"label": "第二步", "title": "聊天流内联渲染", "body": "直接在对话中呈现暖纸衬线卡片，支持折叠展开与即时交互。"},
 					{"label": "第三步", "title": "同体拆出桌面窗", "body": "点击右上角拆出按钮生成原生小窗，状态经本地守护进程双向同步。"},
 					{"label": "第四步", "title": "随时归档与导出", "body": "导出为自包含 .card.zip，脱离宿主也能离线打开查看。"},
@@ -179,7 +179,7 @@ Do not include unknown fields.`,
 		{
 			ID:        "hana-folio-slides",
 			Name:      "花笺 · 幻灯片 PPT",
-			Summary:   "小花官方多页演示卡（12 种版式 + 7 种 SVG 图表 + 键盘翻页），适合汇报、讲演与数据复盘",
+			Summary:   "Hana Official多页演示卡（12 种版式 + 7 种 SVG 图表 + 键盘翻页），适合汇报、讲演与数据复盘",
 			Category:  CategoryReading,
 			Author:    "Hana Folio",
 			Version:   "1.0.0",
@@ -187,7 +187,7 @@ Do not include unknown fields.`,
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "花笺", "PPT", "幻灯片", "图表"},
+			Tags:      []string{"Hana", "花笺", "PPT", "幻灯片", "图表"},
 			Instructions: `Official Hana Folio Slides deck (PPT). Cast directly with show_card({ title, recipeId: "hana-folio-slides", state }) — do NOT pass html.
 Required state fields:
 - uiLanguage: "zh" | "zh-TW" | "en" | "ja" | "ko"
@@ -208,7 +208,7 @@ Supported page types (each except quote may carry optional eyebrow):
 Keep text concise so nothing overflows page character budgets.`,
 			SampleState: map[string]any{
 				"uiLanguage": "zh",
-				"title":      "小花卡片 · 跨助手视觉汇报",
+				"title":      "Hana卡片 · 跨助手视觉汇报",
 				"subtitle":   "一份在聊天流里就能左右翻页的暖纸演示文稿",
 				"presenter":  "Showcard Companion",
 				"date":       "2026",
@@ -220,8 +220,8 @@ Keep text concise so nothing overflows page character budgets.`,
 						"eyebrow": "核心指标",
 						"title":   "一套卡片，四家助手共用",
 						"metrics": []map[string]any{
-							{"value": "4", "unit": "家", "label": "主流助手", "note": "Codex / AGY / Claude / DSH"},
-							{"value": "9", "unit": "套", "label": "小花官方配方", "note": "花笺 + 魔法卡片 + 视觉套件"},
+							{"value": "4", "unit": "家", "label": "主流助手", "note": "Codex / Antigravity / Claude Code / DeepSeek Harness"},
+							{"value": "9", "unit": "套", "label": "Hana Official配方", "note": "花笺 + 魔法卡片 + 视觉套件"},
 							{"value": "12", "unit": "种", "label": "幻灯片版式", "note": "内置 7 种 SVG 图表"},
 						},
 						"takeaway": map[string]any{
@@ -269,7 +269,7 @@ Keep text concise so nothing overflows page character budgets.`,
 		{
 			ID:        "hana-magic-todo",
 			Name:      "魔法卡片 · 待办清单",
-			Summary:   "小花原版暖纸待办清单：支持勾选、新增与删除条目，聊天流与独立小窗双向实时同步",
+			Summary:   "Hana原版暖纸待办清单：支持勾选、新增与删除条目，聊天流与独立小窗双向实时同步",
 			Category:  CategoryInteractive,
 			Author:    "Hana Magic Cards",
 			Version:   "1.0.0",
@@ -277,7 +277,7 @@ Keep text concise so nothing overflows page character budgets.`,
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "魔法卡片", "清单", "待办"},
+			Tags:      []string{"Hana", "魔法卡片", "清单", "待办"},
 			Instructions: `Official Hana Magic Cards To-do list. Cast directly with show_card({ title, recipeId: "hana-magic-todo", state }) — do NOT pass html.
 State fields:
 - uiLanguage: "zh" | "zh-TW" | "en" | "ja" | "ko"
@@ -297,7 +297,7 @@ State fields:
 		{
 			ID:        "hana-magic-pomodoro",
 			Name:      "魔法卡片 · 专注番茄钟",
-			Summary:   "小花原版纸感番茄钟：25 分钟专注与 5 分钟小憩，拆出置顶在桌面角落刚刚好",
+			Summary:   "Hana原版纸感番茄钟：25 分钟专注与 5 分钟小憩，拆出置顶在桌面角落刚刚好",
 			Category:  CategoryInteractive,
 			Author:    "Hana Magic Cards",
 			Version:   "1.0.0",
@@ -305,7 +305,7 @@ State fields:
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "魔法卡片", "番茄钟", "专注"},
+			Tags:      []string{"Hana", "魔法卡片", "番茄钟", "专注"},
 			Instructions: `Official Hana Magic Cards Pomodoro timer (25 min focus / 5 min break). Cast directly with show_card({ title, recipeId: "hana-magic-pomodoro", state: { uiLanguage: "zh" } }) — do NOT pass html.`,
 			SampleState: map[string]any{
 				"uiLanguage": "zh",
@@ -315,7 +315,7 @@ State fields:
 		{
 			ID:        "hana-magic-piano",
 			Name:      "魔法卡片 · 双八度钢琴",
-			Summary:   "小花原版可弹奏双八度钢琴（C4–C6）：支持点击、滑动与电脑键盘弹奏，内置 Web Audio 音色",
+			Summary:   "Hana原版可弹奏双八度钢琴（C4–C6）：支持点击、滑动与电脑键盘弹奏，内置 Web Audio 音色",
 			Category:  CategoryInteractive,
 			Author:    "Hana Magic Cards",
 			Version:   "1.0.0",
@@ -323,7 +323,7 @@ State fields:
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "魔法卡片", "钢琴", "声音"},
+			Tags:      []string{"Hana", "魔法卡片", "钢琴", "声音"},
 			Instructions: `Official Hana Magic Cards playable two-octave piano (C4 to C6). Cast directly with show_card({ title, recipeId: "hana-magic-piano", state: { uiLanguage: "zh" } }) — do NOT pass html.`,
 			SampleState: map[string]any{
 				"uiLanguage": "zh",
@@ -333,7 +333,7 @@ State fields:
 		{
 			ID:        "hana-magic-note",
 			Name:      "魔法卡片 · 纸感便签",
-			Summary:   "小花风格可编辑暖纸便签：衬线标题、安静正文区与时间戳印记，自动持久保存",
+			Summary:   "Hana风格可编辑暖纸便签：衬线标题、安静正文区与时间戳印记，自动持久保存",
 			Category:  CategoryInteractive,
 			Author:    "Hana Magic Cards",
 			Version:   "1.0.0",
@@ -341,7 +341,7 @@ State fields:
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "state",
-			Tags:      []string{"小花", "魔法卡片", "便签", "写作"},
+			Tags:      []string{"Hana", "魔法卡片", "便签", "写作"},
 			Instructions: `Official Hana Magic Cards warm-paper Note. Cast directly with show_card({ title, recipeId: "hana-magic-note", state }) — do NOT pass html.
 State fields:
 - title: string (editable serif heading)
@@ -354,8 +354,8 @@ State fields:
 		},
 		{
 			ID:        "hana-card-style",
-			Name:      "小花视觉设计套件",
-			Summary:   "小花官方 KAMI 暖纸色板、衬线排版与 6 色数据色规范，手写自定义 HTML 卡片时的标准参考",
+			Name:      "Hana视觉设计套件",
+			Summary:   "Hana Official KAMI 暖纸色板、衬线排版与 6 色数据色规范，手写自定义 HTML 卡片时的标准参考",
 			Category:  CategoryTemplate,
 			Author:    "Hana Official",
 			Version:   "1.0.0",
@@ -363,7 +363,7 @@ State fields:
 			Builtin:   true,
 			DefaultOn: true,
 			CastMode:  "html",
-			Tags:      []string{"小花", "设计系统", "KAMI", "色板"},
+			Tags:      []string{"Hana", "设计系统", "KAMI", "色板"},
 			Instructions: `Hana Card Style & KAMI Design Kit for hand-authored custom HTML cards (when none of the hana-folio-* or hana-magic-* templates fit):
 1. Always consume host CSS variables (--bg-card, --bg, --sidebar-bg, --text, --text-light, --text-muted, --border, --accent, --accent-light, --green, --danger, --font-serif, --font-ui, --font-mono) so light/midnight themes adapt automatically.
 2. KAMI extended ink-dyed chart & accent palette (max 2-3 per card):
@@ -379,8 +379,8 @@ State fields:
 			TemplateHTML: `<style>` + hanaCardStyleCSS + `</style>
 <div class="hs-page" style="padding:20px 22px">
   <p class="hs-eyebrow" style="color:var(--accent);font-size:12px;letter-spacing:0.12em;margin:0 0 8px">HANA CARD STYLE · KAMI PALETTE</p>
-  <h1 style="font-family:var(--font-serif);font-size:26px;font-weight:600;margin:0 0 8px;color:var(--text)">小花卡片视觉与数据色板</h1>
-  <p style="color:var(--text-muted);font-size:13.5px;margin:0 0 18px">手写自定义 Showcard 时，沿用这套暖纸层次与六色墨染数据色板即可保持与小花一致的阅读质感。</p>
+  <h1 style="font-family:var(--font-serif);font-size:26px;font-weight:600;margin:0 0 8px;color:var(--text)">Hana卡片视觉与数据色板</h1>
+  <p style="color:var(--text-muted);font-size:13.5px;margin:0 0 18px">手写自定义 Showcard 时，沿用这套暖纸层次与六色墨染数据色板即可保持与Hana一致的阅读质感。</p>
   <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px">
     <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg)"><div style="height:22px;border-radius:5px;background:#537D96;margin-bottom:6px"></div><div style="font-size:12.5px;font-weight:600">远山蓝</div><div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">#537D96</div></div>
     <div style="padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg)"><div style="height:22px;border-radius:5px;background:#1B365D;margin-bottom:6px"></div><div style="font-size:12.5px;font-weight:600">墨蓝</div><div style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono)">#1B365D</div></div>
@@ -407,7 +407,7 @@ State fields:
 			SampleState: map[string]any{"wPerf": 4, "wSpeed": 3},
 			TemplateHTML: `<div class="sc-doc">
   <div class="sc-eyebrow">Architecture Tradeoff</div>
-  <h1 class="sc-title">原生壳 vs WebView 主面板</h1>
+  <h1 class="sc-title">SQLite 本地存储 vs 云端数据库</h1>
   <p class="sc-sub">拖动权重滑块查看不同偏好下的综合得分。</p>
   <div style="display:flex;gap:16px;margin-bottom:14px;flex-wrap:wrap;font-size:13px">
     <label>性能与轻量化 <input id="w-perf" type="range" min="1" max="5" value="4" style="accent-color:var(--accent)" /> <span id="v-perf">4</span></label>
@@ -416,8 +416,8 @@ State fields:
   <table class="sc-table">
     <thead><tr><th>方案</th><th>性能</th><th>原型速度</th><th>加权总分</th></tr></thead>
     <tbody>
-      <tr><td>全原生 mygo/ui + 嵌 WebView</td><td>5</td><td>3</td><td id="s-a" style="font-weight:700;color:var(--accent)">-</td></tr>
-      <tr><td>托盘原生 + 主面板 WebView</td><td>3</td><td>5</td><td id="s-b" style="font-weight:700">-</td></tr>
+      <tr><td>本地嵌入式 SQLite（离线优先）</td><td>5</td><td>4</td><td id="s-a" style="font-weight:700;color:var(--accent)">-</td></tr>
+      <tr><td>托管云端 Postgres（多端直连）</td><td>3</td><td>5</td><td id="s-b" style="font-weight:700">-</td></tr>
     </tbody>
   </table>
 </div>
