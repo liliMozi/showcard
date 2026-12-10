@@ -45,6 +45,8 @@ func writeDSHPluginFiles(env Env) (string, error) {
 				"inject": []string{
 					"@deepseek-ai/dsh-client-locale",
 					"@deepseek-ai/dsh-client-ui-slots",
+					"@deepseek-ai/dsh-client-ui-conversation",
+					"@deepseek-ai/dsh-client-ui-chat",
 					"@deepseek-ai/dsh-client-ui-tool",
 				},
 				"platform": "web",
@@ -249,7 +251,7 @@ export function apply(root) {
           const payload = JSON.parse(await readBody(req) || '{}');
           const cardId = String(payload.cardId || '').trim();
           const action = String(payload.action || '').trim();
-          if (!cardId || (action !== 'detach' && action !== 'fork' && action !== 'state')) {
+          if (!cardId || (action !== 'detach' && action !== 'fork' && action !== 'state' && action !== 'poll_ui_action' && action !== 'reply_ui_action')) {
             res.writeHead(400, JSON_HEADERS);
             res.end(JSON.stringify({ ok: false, error: 'invalid action or cardId' }));
             return;
@@ -258,6 +260,28 @@ export function apply(root) {
           if (!daemon) {
             res.writeHead(503, JSON_HEADERS);
             res.end(JSON.stringify({ ok: false, error: 'showcard daemon unavailable' }));
+            return;
+          }
+          if (action === 'poll_ui_action') {
+            const clientId = String(payload.clientId || 'dsh').trim();
+            const waitMs = Math.max(100, Math.min(3000, Number(payload.waitMs) || 2400));
+            const up = await fetch(
+              daemon.base + '/api/cards/' + encodeURIComponent(cardId) + '/actions/poll?clientId=' + encodeURIComponent(clientId) + '&waitMs=' + waitMs
+            );
+            const body = await up.text();
+            res.writeHead(up.status, JSON_HEADERS);
+            res.end(body);
+            return;
+          }
+          if (action === 'reply_ui_action') {
+            const up = await fetch(daemon.base + '/api/cards/' + encodeURIComponent(cardId) + '/actions/reply', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload.replyPayload || {}),
+            });
+            const body = await up.text();
+            res.writeHead(up.status, JSON_HEADERS);
+            res.end(body);
             return;
           }
           const suffix = action === 'detach' ? '/detach' : action === 'fork' ? '/fork-to-board' : '/state';
@@ -300,10 +324,23 @@ func buildDSHClientJS() string {
     const useRef = react.useRef;
 
     const FOLD_THRESHOLD = 880;
+    const SHOWCARD_CARD_TOOLS = {
+      mcp__showcard__show_card: true,
+      mcp__showcard__update_card: true,
+    };
 
-    function extractText(block) {
-      if (!block || !("kind" in block) || !Array.isArray(block.content)) return "";
-      return block.content.map((c) => (c && c.type === "text" ? c.text : "")).join("\n");
+    function isShowcardTool(name) {
+      return Boolean(name && SHOWCARD_CARD_TOOLS[name]);
+    }
+
+    function contentToText(content) {
+      if (!Array.isArray(content)) return "";
+      return content.map((c) => (c && c.type === "text" ? c.text : "")).join("\n");
+    }
+
+    function extractBlockText(block) {
+      if (!block || !("kind" in block)) return "";
+      return contentToText(block.content);
     }
 
     function parseTitle(argsRaw) {
@@ -314,19 +351,18 @@ func buildDSHClientJS() string {
       return "Showcard";
     }
 
-    function parseCardId(block) {
-      const text = extractText(block);
-      const m1 = /\/cards\/(card-[a-zA-Z0-9_-]+)\/t\//.exec(text);
+    function parseCardIdFromTextAndArgs(text, argsRaw) {
+      const s = String(text || "");
+      const m1 = /\/cards\/(card-[a-zA-Z0-9_-]+)\/t\//.exec(s);
       if (m1) return m1[1];
-      const m2 = /\((card-[a-zA-Z0-9_-]+)\)/.exec(text);
+      const m2 = /\((card-[a-zA-Z0-9_-]+)\)/.exec(s);
       if (m2) return m2[1];
-      const m3 = /Updated Showcard (card-[a-zA-Z0-9_-]+)/.exec(text);
+      const m3 = /Updated Showcard (card-[a-zA-Z0-9_-]+)/.exec(s);
       if (m3) return m3[1];
-      const m4 = /"cardId"\s*:\s*"(card-[a-zA-Z0-9_-]+)"/.exec(text);
+      const m4 = /"cardId"\s*:\s*"(card-[a-zA-Z0-9_-]+)"/.exec(s);
       if (m4) return m4[1];
       try {
-        const argsRaw = ("kind" in block ? block.call && block.call.argsRaw : block.argsRaw) || "";
-        const obj = JSON.parse(argsRaw);
+        const obj = JSON.parse(argsRaw || "{}");
         if (obj && typeof obj.cardId === "string" && obj.cardId.trim()) return obj.cardId.trim();
       } catch {}
       return "";
@@ -356,21 +392,23 @@ func buildDSHClientJS() string {
       );
     }
 
-    function ShowcardToolRow(props) {
-      const block = props && props.block;
-      const settled = Boolean(block && "kind" in block);
-      const argsRaw = (settled ? block.call && block.call.argsRaw : block && block.argsRaw) || "";
-      const title = parseTitle(argsRaw);
-      const cardId = settled ? parseCardId(block) : "";
-      const resultSig = settled ? (cardId + ":" + extractText(block).length) : "";
+    function ShowcardCardFrame(props) {
+      const cardId = props.cardId || "";
+      const title = props.title || "Showcard";
+      const settled = Boolean(props.settled);
+      const isError = Boolean(props.isError);
+      const resultSig = props.resultSig || "";
+      const fallbackText = props.fallbackText || "";
+
       const iframeRef = useRef(null);
+      const clientIdRef = useRef("dsh-" + Math.random().toString(36).slice(2, 10));
       const [forked, setForked] = useState(false);
       const [detached, setDetached] = useState(false);
       const [busy, setBusy] = useState(false);
       const [isDark, setIsDark] = useState(false);
       const [cardHtml, setCardHtml] = useState("");
       const [loadErr, setLoadErr] = useState("");
-      const [frameHeight, setFrameHeight] = useState(320);
+      const [frameHeight, setFrameHeight] = useState(280);
       const [expanded, setExpanded] = useState(false);
 
       useEffect(() => {
@@ -390,7 +428,7 @@ func buildDSHClientJS() string {
       }, []);
 
       useEffect(() => {
-        if (!settled || !cardId || (block && block.isError)) return;
+        if (!settled || !cardId || isError) return;
         let cancelled = false;
         setLoadErr("");
         const theme = isDark ? "dark" : "light";
@@ -411,7 +449,7 @@ func buildDSHClientJS() string {
             if (!cancelled) setLoadErr(String((err && err.message) || err));
           });
         return () => { cancelled = true; };
-      }, [settled, cardId, resultSig, isDark]);
+      }, [settled, cardId, isError, resultSig, isDark]);
 
       async function runAction(action) {
         if (busy || !cardId) return false;
@@ -446,6 +484,19 @@ func buildDSHClientJS() string {
           if (msg.action === "resize" && msg.payload && typeof msg.payload.height === "number") {
             const nextH = Math.max(150, Math.min(2400, Math.ceil(msg.payload.height)));
             setFrameHeight(nextH);
+            return;
+          }
+          if (msg.action === "ui_action_result" && msg.requestId) {
+            fetch("/dsh-showcard/action", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "reply_ui_action",
+                cardId,
+                replyPayload: Object.assign({ requestId: msg.requestId }, msg.response || {}),
+              }),
+            }).catch(() => {});
             return;
           }
           if (msg.action === "state.set") {
@@ -491,11 +542,53 @@ func buildDSHClientJS() string {
         return () => window.removeEventListener("message", onMsg);
       }, [cardId]);
 
+      useEffect(() => {
+        if (!cardId || !cardHtml || isError) return;
+        let stopped = false;
+        const cid = clientIdRef.current;
+        async function pollLoop() {
+          while (!stopped) {
+            if (document.visibilityState === "hidden" || !iframeRef.current || !iframeRef.current.contentWindow) {
+              await new Promise((r) => setTimeout(r, 400));
+              continue;
+            }
+            try {
+              const resp = await fetch("/dsh-showcard/action", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action: "poll_ui_action", cardId, clientId: cid, waitMs: 2400 }),
+              });
+              if (stopped) break;
+              if (resp.ok) {
+                const data = await resp.json();
+                if (data && data.pending && data.request && iframeRef.current && iframeRef.current.contentWindow) {
+                  iframeRef.current.contentWindow.postMessage({
+                    __showcardHost: true,
+                    type: "ui_action",
+                    requestId: data.request.requestId,
+                    payload: data.request,
+                  }, "*");
+                  continue;
+                }
+              } else {
+                await new Promise((r) => setTimeout(r, 2000));
+              }
+            } catch {
+              await new Promise((r) => setTimeout(r, 2000));
+            }
+            await new Promise((r) => setTimeout(r, 40));
+          }
+        }
+        void pollLoop();
+        return () => { stopped = true; };
+      }, [cardId, cardHtml, isError]);
+
       if (!settled) {
         return h("div", {
           style: {
             display: "inline-flex", alignItems: "center", gap: "8px",
-            padding: "8px 12px", borderRadius: "10px",
+            margin: "6px 0", padding: "8px 12px", borderRadius: "10px",
             border: "1px solid rgba(122,96,88,0.18)",
             background: isDark ? "#41484E" : "#FCFAF5",
             color: isDark ? "#C5CACE" : "#6B6F73",
@@ -504,16 +597,16 @@ func buildDSHClientJS() string {
         }, "正在铸造卡片 · " + title);
       }
 
-      if (!cardId || block.isError) {
+      if (!cardId || isError) {
         return h("div", {
           style: {
-            padding: "8px 12px", borderRadius: "10px",
+            margin: "6px 0", padding: "8px 12px", borderRadius: "10px",
             border: "1px solid rgba(122,96,88,0.18)",
             background: isDark ? "#41484E" : "#FCFAF5",
             color: isDark ? "#EBEEF0" : "#3B3D3F",
             fontSize: "13px",
           }
-        }, title + " · " + (extractText(block) || "Showcard"));
+        }, title + " · " + (fallbackText || "Showcard"));
       }
 
       const btnStyle = {
@@ -529,7 +622,7 @@ func buildDSHClientJS() string {
       return h("div", {
         "data-showcard-id": cardId,
         style: {
-          position: "relative", margin: "6px 0", borderRadius: "12px", overflow: "hidden",
+          position: "relative", margin: "8px 0", borderRadius: "12px", overflow: "hidden",
           border: isDark ? "1px solid rgba(225,234,240,0.18)" : "1px solid rgba(122,96,88,0.18)",
           background: isDark ? "#41484E" : "#FCFAF5",
           boxShadow: isDark ? "0 4px 16px rgba(0,0,0,0.28)" : "0 2px 10px rgba(59,61,63,0.08)",
@@ -575,9 +668,11 @@ func buildDSHClientJS() string {
                 ref: iframeRef,
                 srcDoc: cardHtml,
                 title: title,
+                scrolling: "no",
                 sandbox: "allow-scripts allow-forms",
                 style: {
                   width: "100%", height: visibleHeight + "px", border: 0, display: "block",
+                  overflow: "hidden",
                   background: isDark ? "#41484E" : "#FCFAF5",
                   transition: "height 160ms ease",
                 }
@@ -627,14 +722,232 @@ func buildDSHClientJS() string {
       );
     }
 
-    const inject = ["slots"];
+    function ShowcardChatNodeView(props) {
+      const data = props && props.node && props.node.data;
+      if (!data) return null;
+      return h(ShowcardCardFrame, {
+        cardId: data.cardId || "",
+        title: data.title || "Showcard",
+        settled: data.phase === "result",
+        isError: Boolean(data.isError),
+        resultSig: data.resultSig || "",
+        fallbackText: data.resultText || "",
+      });
+    }
+
+    function ShowcardProcessReceiptRow(props) {
+      const block = props && props.block;
+      const toolName = (props && props.toolName) || "";
+      const settled = Boolean(block && "kind" in block);
+      const argsRaw = (settled ? block.call && block.call.argsRaw : block && block.argsRaw) || "";
+      let label = parseTitle(argsRaw);
+      if (toolName === "mcp__showcard__card_action") {
+        try {
+          const obj = JSON.parse(argsRaw || "{}");
+          label = (obj && obj.action) ? ("卡片操作 · " + obj.action) : "卡片操作";
+        } catch {
+          label = "卡片操作";
+        }
+      }
+      const statusText = !settled
+        ? (toolName === "mcp__showcard__card_action" ? "正在执行 " + label : "正在铸造卡片 · " + label)
+        : (block.isError ? "操作失败 · " + label : (toolName === "mcp__showcard__card_action" ? "已完成 " + label : "已展示卡片 · " + label));
+      return h("div", {
+        style: {
+          display: "inline-flex", alignItems: "center", gap: "6px",
+          padding: "2px 0", fontSize: "12.5px", opacity: 0.78,
+        }
+      }, "✦ " + statusText);
+    }
+
+    function ShowcardFallbackToolRow(props) {
+      const block = props && props.block;
+      const settled = Boolean(block && "kind" in block);
+      const argsRaw = (settled ? block.call && block.call.argsRaw : block && block.argsRaw) || "";
+      const text = settled ? extractBlockText(block) : "";
+      const cardId = settled ? parseCardIdFromTextAndArgs(text, argsRaw) : "";
+      return h(ShowcardCardFrame, {
+        cardId,
+        title: parseTitle(argsRaw),
+        settled,
+        isError: Boolean(settled && block.isError),
+        resultSig: cardId + ":" + text.length,
+        fallbackText: text,
+      });
+    }
+
+    function matchShowcardEvent(event) {
+      if (!event || !event.data) return null;
+      if (event.type === "tool/call") {
+        if (!isShowcardTool(event.data.name)) return null;
+        return { id: String(event.data.callId), role: "start" };
+      }
+      if (event.type === "tool/result") {
+        if (event.surfaceOp && event.surfaceOp !== "append") return null;
+        const msg = event.data.message;
+        const cid = msg && msg.source && msg.source.callId;
+        if (!cid) return null;
+        const text = contentToText(msg.content);
+        const looksLikeShowcard = /\/cards\/card-[a-zA-Z0-9_-]+\/t\/|Updated Showcard card-[a-zA-Z0-9_-]+/.test(text);
+        return { id: String(cid), role: looksLikeShowcard ? "start" : "update" };
+      }
+      if (event.type === "tool/ptc-dispatch-start" || event.type === "tool/ptc-dispatch") {
+        if (!isShowcardTool(event.data.name)) return null;
+        return {
+          id: "ptc:" + String(event.data.subCallId),
+          role: event.type === "tool/ptc-dispatch-start" ? "start" : "update",
+        };
+      }
+      return null;
+    }
+
+    function makeShowcardNodeDefinition() {
+      return {
+        kind: "showcard-card",
+        target: "chat",
+        match: {
+          "tool/call": matchShowcardEvent,
+          "tool/result": matchShowcardEvent,
+          "tool/ptc-dispatch-start": matchShowcardEvent,
+          "tool/ptc-dispatch": matchShowcardEvent,
+        },
+        start: (_context, match) => {
+          const ev = match.event;
+          if (ev.type === "tool/call") {
+            const argsRaw = String(ev.data.arguments || "");
+            return {
+              callId: String(ev.data.callId),
+              toolName: String(ev.data.name || ""),
+              argsRaw,
+              title: parseTitle(argsRaw),
+              cardId: parseCardIdFromTextAndArgs("", argsRaw),
+              phase: "running",
+              seq: ev.seq,
+              resultSeq: 0,
+              isError: false,
+              resultText: "",
+              resultSig: "",
+            };
+          }
+          if (ev.type === "tool/result") {
+            const msg = ev.data.message || {};
+            const text = contentToText(msg.content);
+            const cardId = parseCardIdFromTextAndArgs(text, "");
+            return {
+              callId: String((msg.source && msg.source.callId) || ""),
+              toolName: "mcp__showcard__show_card",
+              argsRaw: "",
+              title: "Showcard",
+              cardId,
+              phase: "result",
+              seq: ev.seq,
+              resultSeq: ev.seq,
+              isError: Boolean(msg.isError),
+              resultText: text,
+              resultSig: cardId + ":" + text.length,
+            };
+          }
+          const argsRaw = typeof ev.data.arguments === "string" ? ev.data.arguments : JSON.stringify(ev.data.arguments || {});
+          const text = ev.type === "tool/ptc-dispatch" ? contentToText(ev.data.content) : "";
+          const cardId = parseCardIdFromTextAndArgs(text, argsRaw);
+          return {
+            callId: String(ev.data.subCallId || ""),
+            toolName: String(ev.data.name || ""),
+            argsRaw,
+            title: parseTitle(argsRaw),
+            cardId,
+            phase: ev.type === "tool/ptc-dispatch" ? "result" : "running",
+            seq: ev.seq,
+            resultSeq: ev.type === "tool/ptc-dispatch" ? ev.seq : 0,
+            isError: Boolean(ev.data.isError),
+            resultText: text,
+            resultSig: cardId + ":" + text.length,
+          };
+        },
+        update: (context, match) => {
+          const prev = context.state;
+          const ev = match.event;
+          if (ev.type === "tool/call") {
+            const argsRaw = String(ev.data.arguments || prev.argsRaw || "");
+            return Object.assign({}, prev, {
+              toolName: String(ev.data.name || prev.toolName || ""),
+              argsRaw,
+              title: parseTitle(argsRaw),
+              seq: prev.seq || ev.seq,
+            });
+          }
+          if (ev.type === "tool/result") {
+            const msg = ev.data.message || {};
+            const text = contentToText(msg.content);
+            const cardId = parseCardIdFromTextAndArgs(text, prev.argsRaw) || prev.cardId;
+            return Object.assign({}, prev, {
+              phase: "result",
+              resultSeq: ev.seq,
+              cardId,
+              isError: Boolean(msg.isError),
+              resultText: text,
+              resultSig: cardId + ":" + text.length,
+            });
+          }
+          if (ev.type === "tool/ptc-dispatch") {
+            const text = contentToText(ev.data.content);
+            const cardId = parseCardIdFromTextAndArgs(text, prev.argsRaw) || prev.cardId;
+            return Object.assign({}, prev, {
+              phase: "result",
+              resultSeq: ev.seq,
+              cardId,
+              isError: Boolean(ev.data.isError),
+              resultText: text,
+              resultSig: cardId + ":" + text.length,
+            });
+          }
+          return prev;
+        },
+        publication: () => "immediate",
+        buildViewNode: (context) => {
+          const st = context.state;
+          if (!st || (!isShowcardTool(st.toolName) && !st.cardId)) return null;
+          const location = (context.start && context.start.location)
+            || (context.matches && context.matches[0] && context.matches[0].location)
+            || { kind: "unresolved" };
+          const baseSeq = st.resultSeq || st.seq || (context.start && context.start.event && context.start.event.seq) || 0;
+          return {
+            key: context.key,
+            kind: "showcard-card",
+            id: context.id,
+            target: "chat",
+            anchorSeq: baseSeq + 0.02,
+            location,
+            visibility: "visible",
+            groupTree: "turn",
+            data: st,
+          };
+        },
+      };
+    }
+
+    const inject = ["slots", "uiConversation"];
     function apply(ctx) {
+      const hasOuterNode = Boolean(ctx.uiConversation && ctx.uiConversation.events && typeof ctx.uiConversation.events.register === "function");
+      if (hasOuterNode) {
+        const disposeDef = ctx.uiConversation.events.register(makeShowcardNodeDefinition());
+        if (typeof ctx.effect === "function") {
+          ctx.effect(() => () => { try { disposeDef && disposeDef(); } catch {} });
+        }
+        ctx.slots.inject("conversation.chat.node", () => {
+          const d = ctx.slots.register({ name: "conversation.chat.node", key: "showcard-card" }, ShowcardChatNodeView);
+          return () => { try { d && d(); } catch {} };
+        });
+      }
       ctx.slots.inject("tool.call.toolview", () => {
-        const d1 = ctx.slots.register({ name: "tool.call.toolview", key: "mcp__showcard__show_card" }, ShowcardToolRow);
-        const d2 = ctx.slots.register({ name: "tool.call.toolview", key: "mcp__showcard__update_card" }, ShowcardToolRow);
+        const Row = hasOuterNode ? ShowcardProcessReceiptRow : ShowcardFallbackToolRow;
+        const d1 = ctx.slots.register({ name: "tool.call.toolview", key: "mcp__showcard__show_card" }, Row);
+        const d2 = ctx.slots.register({ name: "tool.call.toolview", key: "mcp__showcard__update_card" }, Row);
+        const d3 = ctx.slots.register({ name: "tool.call.toolview", key: "mcp__showcard__card_action" }, ShowcardProcessReceiptRow);
         return () => {
           try { d1 && d1(); } catch {}
           try { d2 && d2(); } catch {}
+          try { d3 && d3(); } catch {}
         };
       });
     }

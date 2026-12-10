@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,7 @@ func New(dataDir, exePath string) *Client {
 	return &Client{
 		DataDir: dataDir,
 		ExePath: exePath,
-		httpCli: &http.Client{Timeout: 4 * time.Second},
+		httpCli: &http.Client{},
 	}
 }
 
@@ -109,9 +110,17 @@ func (c *Client) EnsureRunning() (string, server.DaemonInfo, error) {
 	return "", server.DaemonInfo{}, errors.New("timed out waiting for showcard daemon")
 }
 
-// DoJSON sends a JSON HTTP request to the live daemon and decodes the response map.
-// If the daemon hands off (e.g. headless ctl serve replaced by GUI app), it reconnects and retries once.
+// DoJSON sends a JSON HTTP request to the live daemon with a default 8s timeout.
 func (c *Client) DoJSON(method, path string, reqBody any) (int, map[string]any, error) {
+	return c.DoJSONTimeout(method, path, reqBody, 8*time.Second)
+}
+
+// DoJSONTimeout sends a JSON HTTP request to the live daemon with an explicit timeout.
+// If the daemon hands off (e.g. headless ctl serve replaced by GUI app), it reconnects and retries once.
+func (c *Client) DoJSONTimeout(method, path string, reqBody any, timeout time.Duration) (int, map[string]any, error) {
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
 	var payloadBytes []byte
 	if reqBody != nil {
 		var err error
@@ -131,8 +140,10 @@ func (c *Client) DoJSON(method, path string, reqBody any) (int, map[string]any, 
 		if payloadBytes != nil {
 			bodyReader = bytes.NewReader(payloadBytes)
 		}
-		req, err := http.NewRequest(method, base+path, bodyReader)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		req, err := http.NewRequestWithContext(ctx, method, base+path, bodyReader)
 		if err != nil {
+			cancel()
 			return 0, nil, err
 		}
 		if payloadBytes != nil {
@@ -140,14 +151,19 @@ func (c *Client) DoJSON(method, path string, reqBody any) (int, map[string]any, 
 		}
 		resp, err := c.httpCli.Do(req)
 		if err != nil {
+			cancel()
 			lastErr = err
+			if errors.Is(err, context.DeadlineExceeded) {
+				return 0, nil, err
+			}
 			time.Sleep(120 * time.Millisecond)
 			continue
 		}
-		defer resp.Body.Close()
-		raw, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-		if err != nil {
-			return resp.StatusCode, nil, err
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+		_ = resp.Body.Close()
+		cancel()
+		if readErr != nil {
+			return resp.StatusCode, nil, readErr
 		}
 		out := map[string]any{}
 		if len(raw) > 0 {

@@ -132,6 +132,9 @@ func Start(dataDir, exePath string) (*App, error) {
 		OnWindowAction: func(cardID, action string, payload map[string]any) (map[string]any, error) {
 			return a.cardWins.HandleAction(cardID, action, payload)
 		},
+		OnEnsureCardSurface: func(cardID string) {
+			mygo.RunOnMain(func() { a.cardWins.OpenInactive(cardID) })
+		},
 		OnCopyText: func(text string) error {
 			mygo.RunOnMain(func() { mygo.Clipboard.WriteText(text) })
 			return nil

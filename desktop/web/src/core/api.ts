@@ -60,7 +60,12 @@ export interface ShowcardAdapter {
   openStore(tab?: string): Promise<void>;
   getCard(cardId: string): Promise<{ card: CardSummary; viewUrl: string }>;
   setCardState(cardId: string, payload: Record<string, unknown>): Promise<Record<string, unknown>>;
-  subscribeCardState(cardId: string, onState: (state: Record<string, unknown>, rev: number) => void): () => void;
+  replyCardAction(cardId: string, payload: Record<string, unknown>): Promise<void>;
+  subscribeCardState(
+    cardId: string,
+    onState: (state: Record<string, unknown>, rev: number) => void,
+    onAction?: (req: Record<string, unknown>) => void,
+  ): () => void;
   listRecipes(): Promise<RecipeItem[]>;
   setRecipeInstalled(id: string, install: boolean): Promise<void>;
   listHosts(): Promise<HostStatus[]>;
@@ -255,7 +260,15 @@ export class LoopbackAdapter implements ShowcardAdapter {
     return this.req("POST", `/api/cards/${encodeURIComponent(cardId)}/state`, payload);
   }
 
-  subscribeCardState(cardId: string, onState: (state: Record<string, unknown>, rev: number) => void): () => void {
+  async replyCardAction(cardId: string, payload: Record<string, unknown>): Promise<void> {
+    await this.req("POST", `/api/cards/${encodeURIComponent(cardId)}/actions/reply`, payload);
+  }
+
+  subscribeCardState(
+    cardId: string,
+    onState: (state: Record<string, unknown>, rev: number) => void,
+    onAction?: (req: Record<string, unknown>) => void,
+  ): () => void {
     const es = new EventSource(`/api/cards/${encodeURIComponent(cardId)}/events`);
     es.addEventListener("state", (ev) => {
       try {
@@ -265,6 +278,16 @@ export class LoopbackAdapter implements ShowcardAdapter {
         // ignore malformed frames
       }
     });
+    if (onAction) {
+      es.addEventListener("ui_action", (ev) => {
+        try {
+          const data = JSON.parse((ev as MessageEvent).data);
+          if (data && typeof data === "object") onAction(data as Record<string, unknown>);
+        } catch {
+          // ignore malformed frames
+        }
+      });
+    }
     return () => es.close();
   }
 
@@ -321,10 +344,48 @@ export function bindCardIframeBridge(
   adapter: ShowcardAdapter,
   options?: CardIframeBridgeOptions,
 ): () => void {
+  let iframeReady = false;
+  const queuedActions: Record<string, unknown>[] = [];
+
+  const dispatchActionToFrame = (req: Record<string, unknown>) => {
+    const requestId = typeof req.requestId === "string" ? req.requestId : "";
+    if (!requestId) return;
+    if (!iframeReady) {
+      queuedActions.push(req);
+      return;
+    }
+    iframe.contentWindow?.postMessage({ __showcardHost: true, type: "ui_action", requestId, payload: req }, "*");
+  };
+
+  const onIframeLoad = () => {
+    window.setTimeout(() => {
+      iframeReady = true;
+      while (queuedActions.length > 0) {
+        const next = queuedActions.shift();
+        if (next) dispatchActionToFrame(next);
+      }
+    }, 60);
+  };
+  iframe.addEventListener("load", onIframeLoad);
+
   const onMessage = async (event: MessageEvent) => {
     if (event.source !== iframe.contentWindow) return;
     const msg = event.data;
     if (!msg || typeof msg !== "object" || !msg.__showcardFrame || msg.cardId !== cardId) return;
+
+    if (msg.action === "ui_action_result") {
+      const requestId = typeof msg.requestId === "string" ? msg.requestId : (typeof msg.reqId === "string" ? msg.reqId : "");
+      if (requestId) {
+        const resp = (msg.response && typeof msg.response === "object" ? msg.response : {}) as Record<string, unknown>;
+        void adapter.replyCardAction(cardId, { requestId, ...resp }).catch(() => {});
+      }
+      return;
+    }
+
+    if (msg.action === "resize") {
+      iframeReady = true;
+      return;
+    }
 
     if (msg.action === "contextmenu") {
       const rect = iframe.getBoundingClientRect();
@@ -359,11 +420,18 @@ export function bindCardIframeBridge(
   };
 
   window.addEventListener("message", onMessage);
-  const stopSSE = adapter.subscribeCardState(cardId, (state, stateRevision) => {
-    iframe.contentWindow?.postMessage({ __showcardHost: true, type: "state", cardId, state, stateRevision }, "*");
-  });
+  const stopSSE = adapter.subscribeCardState(
+    cardId,
+    (state, stateRevision) => {
+      iframe.contentWindow?.postMessage({ __showcardHost: true, type: "state", cardId, state, stateRevision }, "*");
+    },
+    (req) => {
+      dispatchActionToFrame(req);
+    },
+  );
 
   return () => {
+    iframe.removeEventListener("load", onIframeLoad);
     window.removeEventListener("message", onMessage);
     stopSSE();
   };

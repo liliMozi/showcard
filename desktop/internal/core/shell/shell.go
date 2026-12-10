@@ -192,7 +192,7 @@ const HanaThemeCSS = HanaThemeVarsCSS + `
   border-color: var(--accent);
   color: var(--accent);
 }
-`
+` + UIActionCSS
 
 const dataPersistBinderJS = `
   function bindDataPersist(root) {
@@ -465,13 +465,13 @@ html[data-theme="dark"] .sc-fold-fade {
       if (window.parent && window.parent !== window) window.parent.postMessage(msg, '*');
     } catch (_) {}
   }
-  function sendRequest(method, params) {
+  function sendRequest(method, params, timeoutMs) {
     return new Promise((resolve) => {
       const id = nextRpcId++;
       const timer = setTimeout(() => {
         pendingRpc.delete(id);
         resolve({ ok: false, code: 'CARD_HOST_TIMEOUT', error: 'Host request timed out', result: {} });
-      }, 5000);
+      }, typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 5000);
       pendingRpc.set(id, { resolve, timer });
       postToParent({ jsonrpc: '2.0', id, method, params: params || {} });
     });
@@ -479,8 +479,8 @@ html[data-theme="dark"] .sc-fold-fade {
   function sendNotification(method, params) {
     postToParent({ jsonrpc: '2.0', method, params: params || {} });
   }
-  async function callServerTool(name, args) {
-    const resp = await sendRequest('tools/call', { name, arguments: args || {} });
+  async function callServerTool(name, args, timeoutMs) {
+    const resp = await sendRequest('tools/call', { name, arguments: args || {} }, timeoutMs);
     if (resp && resp.ok === false && resp.code) return resp;
     if (resp && resp.isError) {
       return { ok: false, code: 'CARD_HOST_TOOL_UNAVAILABLE', error: 'Tool returned error', result: resp.structuredContent || {} };
@@ -574,6 +574,33 @@ html[data-theme="dark"] .sc-fold-fade {
     };
   }
 ` + dataPersistBinderJS + `
+` + UIActionEngineJS + `
+  const runUiAction = window.__showcardCreateUiActionRunner(() => mountEl);
+  const pollClientId = 'mcp-' + Math.random().toString(36).slice(2, 10);
+  let actionPollStarted = false;
+  async function pollActionsLoop() {
+    if (actionPollStarted) return;
+    actionPollStarted = true;
+    while (true) {
+      if (!currentCard || !currentCard.cardId || document.visibilityState === 'hidden') {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      const cid = currentCard.cardId;
+      const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 2400 }, 10000);
+      if (res && res.ok && res.result && res.result.pending && res.result.request) {
+        const req = res.result.request;
+        const out = await runUiAction(req);
+        await callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000);
+        continue;
+      }
+      if (!res || !res.ok) {
+        await new Promise((r) => setTimeout(r, 2500));
+      } else {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+  }
   function extractDocument(rawHtml) {
     const str = String(rawHtml || '');
     const isCompleteDoc = /^\s*<!doctype\s+html|<html[\s>]/i.test(str);
@@ -646,6 +673,7 @@ html[data-theme="dark"] .sc-fold-fade {
     }
     bindDataPersist(contentWrap);
     requestAnimationFrame(updateFoldState);
+    if (currentCard && currentCard.cardId) { void pollActionsLoop(); }
   }
   async function hydrateFromDaemon() {
     if (!currentCard || !currentCard.cardId) return;
@@ -702,6 +730,13 @@ html[data-theme="dark"] .sc-fold-fade {
     }
     if (msg.method === 'ping' && msg.id !== undefined) { postToParent({ jsonrpc: '2.0', id: msg.id, result: {} }); return; }
     if (msg.method === 'ui/notifications/host-context-changed') { applyTheme(msg.params); return; }
+    if (msg.method === 'ui/notifications/tool-input') {
+      const args = msg.params && msg.params.arguments;
+      if (!mountedCardId && args && typeof args.title === 'string' && args.title.trim()) {
+        mountEl.innerHTML = '<div class="sc-empty">正在铸造卡片 · ' + args.title.trim().replace(/[&<>]/g, '') + '</div>';
+      }
+      return;
+    }
     if (msg.method === 'ui/notifications/tool-result') {
       const payload = (msg.params && msg.params.structuredContent) || msg.params;
       if (payload && (payload.html || payload.cardId)) { renderCard(payload); hydrateFromDaemon(); }
@@ -767,6 +802,8 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
     });
   }
 
+` + UIActionEngineJS + `
+  const runUiAction = window.__showcardCreateUiActionRunner(() => document.body);
   if (isEmbedded) {
     window.addEventListener('message', (event) => {
       const msg = event.data;
@@ -782,6 +819,20 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
         if (msg.state && typeof msg.state === 'object') state = msg.state;
         if (typeof msg.stateRevision === 'number') rev = msg.stateRevision;
         notify();
+        return;
+      }
+      if (msg.type === 'ui_action' && msg.requestId) {
+        runUiAction(msg.payload || {}).then((out) => {
+          try {
+            window.parent.postMessage({
+              __showcardFrame: true,
+              cardId: META.cardId,
+              action: 'ui_action_result',
+              requestId: msg.requestId,
+              response: out
+            }, '*');
+          } catch (_) {}
+        });
       }
     });
   }
@@ -864,7 +915,7 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
           body ? body.scrollHeight : 0,
           body ? body.getBoundingClientRect().height : 0,
           docEl ? docEl.scrollHeight : 0
-        ));
+        )) + 2;
         if (h > 0 && Math.abs(h - lastSentHeight) >= 2) {
           lastSentHeight = h;
           window.parent.postMessage({
@@ -906,6 +957,19 @@ func detachedBridgeScript(meta map[string]any, apiBase string) string {
         if (data.state) state = data.state;
         if (typeof data.stateRevision === 'number') rev = data.stateRevision;
         notify();
+      } catch (_) {}
+    });
+    es.addEventListener('ui_action', (ev) => {
+      try {
+        const req = JSON.parse(ev.data);
+        if (!req || !req.requestId) return;
+        runUiAction(req).then((out) => {
+          fetch(API + '/api/cards/' + encodeURIComponent(META.cardId) + '/actions/reply', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.assign({ requestId: req.requestId }, out))
+          }).catch(() => {});
+        });
       } catch (_) {}
     });
   }
@@ -987,6 +1051,33 @@ if (!window.card) {
       }
     };
 ` + dataPersistBinderJS + `
+` + UIActionEngineJS + `
+  const runUiAction = window.__showcardCreateUiActionRunner(() => mountEl);
+  const pollClientId = 'mcp-' + Math.random().toString(36).slice(2, 10);
+  let actionPollStarted = false;
+  async function pollActionsLoop() {
+    if (actionPollStarted) return;
+    actionPollStarted = true;
+    while (true) {
+      if (!currentCard || !currentCard.cardId || document.visibilityState === 'hidden') {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      const cid = currentCard.cardId;
+      const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 2400 }, 10000);
+      if (res && res.ok && res.result && res.result.pending && res.result.request) {
+        const req = res.result.request;
+        const out = await runUiAction(req);
+        await callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000);
+        continue;
+      }
+      if (!res || !res.ok) {
+        await new Promise((r) => setTimeout(r, 2500));
+      } else {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+  }
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => bindDataPersist(document));
     } else {
@@ -1025,7 +1116,11 @@ func buildHostedCardHTML(card CardSnapshot, apiBase, sizing string) string {
 	}
 	bridge := detachedBridgeScript(meta, apiBase)
 	if isCompleteHTMLDocument(card.HTML) {
-		extraHead := "<style>\n" + HanaThemeVarsCSS + "\n</style>\n" + bridge
+		extraCSS := HanaThemeVarsCSS + "\n" + UIActionCSS
+		if sizing == "content" {
+			extraCSS += "\nhtml[data-card-sizing=\"content\"], html[data-card-sizing=\"content\"] body { overflow: hidden; }"
+		}
+		extraHead := "<style>\n" + extraCSS + "\n</style>\n" + bridge
 		return spliceCompleteDocument(card.HTML, theme, sizing, extraHead, card.State)
 	}
 	if sizing == "content" {
@@ -1037,7 +1132,7 @@ func buildHostedCardHTML(card CardSnapshot, apiBase, sizing string) string {
 <title>` + html.EscapeString(card.Title) + `</title>
 <style>
 ` + HanaThemeCSS + `
-html, body { margin: 0; padding: 0; background: var(--bg-card); color: var(--text); }
+html, body { margin: 0; padding: 0; overflow: hidden; background: var(--bg-card); color: var(--text); }
 .sc-embed-body { padding: 24px 24px 26px 24px; }
 </style>
 ` + bridge + `
@@ -1397,6 +1492,33 @@ func BuildVisualizeFragmentHTML(card CardSnapshot) string {
     async capabilities() { return { ok: true, result: { environment: 'host', capabilities: { state: 'available', invoke: 'requires_host', emit: 'requires_host' } } }; }
   };
 ` + dataPersistBinderJS + `
+` + UIActionEngineJS + `
+  const runUiAction = window.__showcardCreateUiActionRunner(() => mountEl);
+  const pollClientId = 'mcp-' + Math.random().toString(36).slice(2, 10);
+  let actionPollStarted = false;
+  async function pollActionsLoop() {
+    if (actionPollStarted) return;
+    actionPollStarted = true;
+    while (true) {
+      if (!currentCard || !currentCard.cardId || document.visibilityState === 'hidden') {
+        await new Promise((r) => setTimeout(r, 400));
+        continue;
+      }
+      const cid = currentCard.cardId;
+      const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 2400 }, 10000);
+      if (res && res.ok && res.result && res.result.pending && res.result.request) {
+        const req = res.result.request;
+        const out = await runUiAction(req);
+        await callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000);
+        continue;
+      }
+      if (!res || !res.ok) {
+        await new Promise((r) => setTimeout(r, 2500));
+      } else {
+        await new Promise((r) => setTimeout(r, 40));
+      }
+    }
+  }
   window.addEventListener('openai:set_globals', (ev) => {
     const ws = ev && ev.detail && ev.detail.globals && ev.detail.globals.widgetState;
     const saved = ws && (ws.privateContent || ws.modelContent || ws);

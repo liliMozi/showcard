@@ -76,9 +76,27 @@ func TestHostsDetectInstallAndUninstallInTempDir(t *testing.T) {
 	if !strings.Contains(string(dshClientBytes), "srcDoc") || !strings.Contains(string(dshClientBytes), "format=json") {
 		t.Fatalf("dsh lib/client.js must fetch format=json and render srcDoc iframe")
 	}
+	if !strings.Contains(string(dshClientBytes), `groupTree: "turn"`) || !strings.Contains(string(dshClientBytes), `"conversation.chat.node"`) {
+		t.Fatalf("dsh lib/client.js must register unfolded groupTree:'turn' conversation.chat.node")
+	}
 	desktopPkgBytes, _ := os.ReadFile(filepath.Join(home, ".dsh", "profiles", "desktop", "package.json"))
 	if !strings.Contains(string(desktopPkgBytes), `"dsh-showcard": "0.1.0"`) {
 		t.Fatalf("desktop package.json missing dsh-showcard dependency:\n%s", string(desktopPkgBytes))
+	}
+
+	// Verify Antigravity-only ui-mockup skill & logo (and zero AGENTS.md files, and no ui-mockup leaked into Codex/Claude/DSH)
+	agyDir := filepath.Join(home, ".gemini", "config", "plugins", "showcard")
+	if !fileExists(filepath.Join(agyDir, "assets", "logo.svg")) || !fileExists(filepath.Join(agyDir, "skills", "ui-mockup", "SKILL.md")) {
+		t.Fatalf("antigravity plugin missing logo.svg or ui-mockup skill")
+	}
+	if fileExists(filepath.Join(agyDir, "rules", "AGENTS.md")) {
+		t.Fatalf("antigravity plugin must not create AGENTS.md")
+	}
+	if fileExists(filepath.Join(home, ".codex", "skills", "ui-mockup", "SKILL.md")) {
+		t.Fatalf("ui-mockup skill must stay Antigravity-only")
+	}
+	if !strings.Contains(claudeSnippet(env.ExePath), "--scope user") {
+		t.Fatalf("claudeSnippet should include --scope user")
 	}
 
 	for _, id := range []string{"antigravity", "codex", "claude-code", "dsh"} {

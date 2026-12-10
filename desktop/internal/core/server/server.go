@@ -48,8 +48,9 @@ type Options struct {
 	OnShutdown     func()
 	OnOpenStore    func(tab string)
 	OnFocusBoard   func()
-	OnWindowAction func(cardID, action string, payload map[string]any) (map[string]any, error)
-	OnCopyText     func(text string) error
+	OnWindowAction      func(cardID, action string, payload map[string]any) (map[string]any, error)
+	OnEnsureCardSurface func(cardID string)
+	OnCopyText          func(text string) error
 	SystemDark     func() bool
 }
 
@@ -64,6 +65,7 @@ type Server struct {
 	mu        sync.Mutex
 	closed    bool
 	boardSubs map[chan struct{}]struct{}
+	actions   *ActionHub
 }
 
 // Start binds to 127.0.0.1 and begins serving.
@@ -96,6 +98,7 @@ func Start(opts Options) (*Server, error) {
 		port:      addr.Port,
 		infoPath:  filepath.Join(opts.DataDir, "daemon.json"),
 		boardSubs: map[chan struct{}]struct{}{},
+		actions:   NewActionHub(),
 	}
 	s.httpSrv = &http.Server{
 		Handler:           s.routes(),
@@ -526,6 +529,8 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 
 		ch, cancel := s.opts.Cards.SubscribeState(cardID)
 		defer cancel()
+		actCh, actCancel := s.actions.SubscribeSSE(cardID)
+		defer actCancel()
 		for {
 			select {
 			case <-r.Context().Done():
@@ -534,7 +539,103 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 				b, _ := json.Marshal(ev)
 				_, _ = fmt.Fprintf(w, "event: state\ndata: %s\n\n", b)
 				flusher.Flush()
+			case act := <-actCh:
+				b, _ := json.Marshal(act)
+				_, _ = fmt.Fprintf(w, "event: ui_action\ndata: %s\n\n", b)
+				flusher.Flush()
 			}
+		}
+
+	case "actions":
+		sub := ""
+		if len(parts) > 2 {
+			sub = parts[2]
+		}
+		switch sub {
+		case "dispatch":
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+				return
+			}
+			c, ok := s.opts.Cards.Get(cardID)
+			if !ok {
+				writeCardErr(w, card.ErrNotFound)
+				return
+			}
+			var payload map[string]any
+			if err := decodeJSON(r, &payload); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			if payload == nil {
+				payload = map[string]any{}
+			}
+			actName, _ := payload["action"].(string)
+			if actName == "read_state" && !s.actions.HasActiveSurface(cardID) {
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":     true,
+					"result": map[string]any{"state": c.State, "stateRevision": c.StateRevision},
+				})
+				return
+			}
+			timeout := 12 * time.Second
+			if actName == "click_sequence" {
+				timeout = 150 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			defer cancel()
+			resp, err := s.actions.Dispatch(ctx, cardID, payload, s.opts.OnEnsureCardSurface)
+			if err != nil {
+				status := http.StatusGatewayTimeout
+				code := "UI_ACTION_TIMEOUT"
+				if errors.Is(err, ErrNoCardSurface) {
+					status = http.StatusServiceUnavailable
+					code = "UI_ACTION_NO_SURFACE"
+				}
+				writeJSON(w, status, map[string]any{"ok": false, "code": code, "error": err.Error()})
+				return
+			}
+			if resp == nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "empty action response"})
+				return
+			}
+			writeJSON(w, http.StatusOK, resp)
+
+		case "poll":
+			if r.Method != http.MethodGet {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+				return
+			}
+			wait := 2400 * time.Millisecond
+			if raw := r.URL.Query().Get("waitMs"); raw != "" {
+				var ms int
+				if _, err := fmt.Sscanf(raw, "%d", &ms); err == nil && ms > 0 {
+					wait = time.Duration(ms) * time.Millisecond
+				}
+			}
+			req, has := s.actions.Poll(r.Context(), cardID, wait)
+			out := map[string]any{"ok": true, "pending": has}
+			if has {
+				out["request"] = req
+			}
+			writeJSON(w, http.StatusOK, out)
+
+		case "reply":
+			if r.Method != http.MethodPost {
+				writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+				return
+			}
+			var payload map[string]any
+			if err := decodeJSON(r, &payload); err != nil {
+				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			reqID, _ := payload["requestId"].(string)
+			accepted := s.actions.Reply(reqID, payload)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "accepted": accepted})
+
+		default:
+			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "unknown actions endpoint"})
 		}
 
 	default:

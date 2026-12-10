@@ -42,6 +42,16 @@ func newCardWindowManager(a *App, cards *card.Store, sets *settings.Store, srv *
 
 // Open creates or focuses the frameless detached WebView window for cardID (must be called on the main thread).
 func (m *cardWindowManager) Open(cardID string) {
+	m.openCard(cardID, false)
+}
+
+// OpenInactive opens the frameless detached WebView window without stealing foreground focus (used as
+// an automatic live surface when an external CLI or static visualize host calls card_action).
+func (m *cardWindowManager) OpenInactive(cardID string) {
+	m.openCard(cardID, true)
+}
+
+func (m *cardWindowManager) openCard(cardID string, inactive bool) {
 	c, ok := m.cards.Get(cardID)
 	if !ok {
 		return
@@ -50,9 +60,11 @@ func (m *cardWindowManager) Open(cardID string) {
 	if existing := m.open[cardID]; existing != nil && existing.win != nil {
 		win := existing.win
 		m.mu.Unlock()
-		win.Restore()
-		win.Show()
-		win.Focus()
+		if !inactive {
+			win.Restore()
+			win.Show()
+			win.Focus()
+		}
 		return
 	}
 	m.mu.Unlock()
@@ -83,11 +95,15 @@ func (m *cardWindowManager) Open(cardID string) {
 		AlwaysOnTop:       st.AlwaysOnTop,
 		TitleBarStyle:     mygo.TitleBarHidden,
 		HideWindowButtons: true, // Zero macOS traffic lights — custom-drawn Hana chrome only.
-		Hidden:            noFocus,
+		Hidden:            noFocus || inactive,
 		StateKey:          "card-" + c.ID,
 		Page:              defaultPageOptions(),
 	})
 	installNativeContextMenuGuard(win)
+	if inactive && !noFocus {
+		win.ShowInactive()
+	}
+	_ = m.cards.SetDetached(cardID, true)
 
 	ent := &detachedEntry{
 		win:         win,

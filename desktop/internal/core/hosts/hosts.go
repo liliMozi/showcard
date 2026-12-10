@@ -59,6 +59,59 @@ When the user asks for a visual summary card, comparison table, timeline, PPT sl
 5. **Inline card actions (` + "`弹出`" + ` & ` + "`收到黑板`" + `)**:
    - Call ` + "`card_detach({ cardId })`" + ` when the user asks to pop a card out into a standalone desktop window.
    - Call ` + "`card_fork_to_board({ cardId })`" + ` when the user asks to fork a card instance onto their Showcard desktop Chalkboard.
+6. **Live card operation (` + "`card_action`" + ` — play piano, click controls, fill inputs)**:
+   - Call ` + "`card_action({ cardId, action: \"describe_elements\" })`" + ` first to read visible interactive controls and their ` + "`elementId`" + `s (on ` + "`hana-magic-piano`" + `, every key reports its ` + "`label`" + ` like ` + "`C4`" + `–` + "`C6`" + ` and ` + "`midi`" + ` ` + "`60`" + `–` + "`84`" + `).
+   - Call ` + "`card_action({ cardId, action: \"click_sequence\", steps: [{ elementIds: [...], atMs, holdMs }, ...] })`" + ` to play melodies and polyphonic chords directly on the piano card, or ` + "`click_element`" + ` / ` + "`type_text`" + ` / ` + "`drag_element`" + ` / ` + "`press_key`" + ` on any interactive card.
+`
+
+const antigravityUIMockupSkillMD = `---
+name: ui-mockup
+description: >-
+  Design and render interactive UI mockups, component prototypes, layout A/B
+  explorations, wireframes, diagrams, and live stateful widgets inline in chat
+  using Showcard (with one-click standalone Detach window and Chalkboard
+  side-by-side comparison). Use whenever the user asks for a UI mockup,
+  interface prototype, visual layout exploration, or interactive widget.
+---
+
+# UI Mockups & Interactive Prototypes via Showcard (Antigravity)
+
+Use the ` + "`showcard`" + ` MCP server (` + "`show_card`" + ` / ` + "`update_card`" + `) as your primary canvas for UI mockups, component prototypes, layout comparisons, interactive diagrams, and data visualizations. Unlike static one-off HTML files, Showcard renders live inline in chat **and** lets the user click **弹出** (` + "`card_detach`" + `) to inspect a mockup in a full desktop window or **收到黑板** (` + "`card_fork_to_board`" + `) to compare multiple design variants side by side on their desktop Chalkboard.
+
+## 1. Self-Contained CSP & Semantic Theme Tokens
+
+- **Zero external CDNs**: Showcard sandboxes frames with ` + "`default-src 'none'`" + `. Do NOT include external ` + "`<script src=\"...\">`" + ` (including Tailwind CDN) or external font links. Write clean, modern inline CSS (Flexbox + CSS Grid) and vanilla JS/SVG/Canvas.
+- **Always use host-injected semantic variables** instead of hardcoded light/dark hex colors so every mockup adapts cleanly to both **Warm Paper (Light)** and **Midnight (Dark)** themes:
+  - Surfaces: ` + "`--bg`" + `, ` + "`--bg-card`" + `, ` + "`--sidebar-bg`" + `, ` + "`--overlay-subtle`" + `
+  - Ink: ` + "`--text`" + `, ` + "`--text-light`" + `, ` + "`--text-muted`" + `
+  - Structure & accents: ` + "`--border`" + `, ` + "`--accent`" + `, ` + "`--accent-hover`" + `, ` + "`--accent-light`" + `, ` + "`--green`" + `, ` + "`--danger`" + `
+  - Typography & radii: ` + "`--font-serif`" + `, ` + "`--font-ui`" + `, ` + "`--font-mono`" + `, ` + "`--radius-card`" + `, ` + "`--control-radius`" + `, ` + "`--space-xs`" + `..` + "`--space-lg`" + `
+- **Canvas & Typography**: For ` + "`<canvas>`" + `, read computed styles from ` + "`document.documentElement`" + ` and redraw when ` + "`data-theme`" + ` changes. Keep ` + "`12px`" + ` as the minimum text size (including SVG ` + "`<text>`" + ` labels) and apply ` + "`font-variant-numeric: tabular-nums`" + ` on live numbers and metrics.
+
+## 2. Flush Inline Layout & Dual-Mode Sizing
+
+- **Flush inline layout (no card-in-card)**: The Showcard inline shell already provides the outer warm-paper frame and shadow. Keep your top-level mockup flush without wrapping the whole body in a second bordered card box; separate internal regions with ` + "`1px solid var(--border)`" + ` hairlines or ` + "`var(--sidebar-bg)`" + ` sub-panels.
+- **Think compact inline (` + "`<= 480px`" + ` target)**: Keep at most one compact top control row (e.g., variant switcher or state toggles). Avoid stacking multiple rows of filters/search/toolbars or nested fixed-height ` + "`overflow-y: auto`" + ` scroll traps inside inline embeds.
+- **Never size inline containers with viewport height**: NEVER put ` + "`100vh`" + `, ` + "`min-height: 100vh`" + `, or unconditional ` + "`height: 100%`" + ` on top-level containers — inline height derives from content. Put full-window flex expansion strictly behind ` + "`html[data-card-sizing=\"viewport\"]`" + ` so the mockup stays compact inline while filling the frame gracefully when popped out via **弹出** or placed on the **Chalkboard**.
+- **Responsive grids & narrow viewports**: Use fluid widths (` + "`width: 100%; min-width: 0`" + `), responsive CSS Grid (` + "`repeat(auto-fit, minmax(200px, 1fr))`" + `), and horizontally scrollable tab strips / wide tables (` + "`overflow-x: auto; white-space: nowrap`" + `) rather than shrinking labels below ` + "`12px`" + `.
+
+## 3. Interactive Mockup Workflows
+
+- **In-Card Variant & State Switcher**: For design explorations, add a compact top segmented control (e.g., ` + "`方案 A / 方案 B`" + ` or ` + "`默认 / 空状态 / 加载中 / 错误`" + `) backed by ` + "`window.card.state.set('variant', ...)`" + ` (or ` + "`[data-persist]`" + `) so the user can toggle states live and keep their selection synced across chat and detached windows.
+- **Side-by-Side Chalkboard Comparison**: When the user wants to compare 2–3 distinct UI directions simultaneously, mint one card per direction (or offer to fork variants) so they can click **收到黑板** on each and arrange them side by side.
+- **Iterative In-Place Updates**: When refining an existing mockup ("把圆角改小一点" / "换紧凑布局"), call ` + "`update_card({ cardId, title, html })`" + ` to hot-update the same card entity in place rather than spawning redundant cards.
+- **Hana UI Craft**: Use crisp inline Lucide-style SVGs (` + "`stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\"`" + `), serif editorial headlines paired with crisp sans-serif UI controls, and natural user-facing copy (no developer jargon or redundant default labels).
+`
+
+const showcardLogoSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <rect x="20" y="28" width="76" height="82" rx="14" transform="rotate(-6 20 28)" fill="#F4F0EA" stroke="#7A6058" stroke-opacity="0.28" stroke-width="3"/>
+  <rect x="28" y="20" width="78" height="86" rx="14" fill="#FCFAF5" stroke="#537D96" stroke-width="3.5"/>
+  <rect x="42" y="36" width="32" height="6" rx="3" fill="#537D96" fill-opacity="0.85"/>
+  <rect x="42" y="50" width="50" height="8" rx="4" fill="#3B3D3F" fill-opacity="0.88"/>
+  <rect x="42" y="66" width="42" height="5" rx="2.5" fill="#6B6F73" fill-opacity="0.45"/>
+  <rect x="42" y="77" width="48" height="5" rx="2.5" fill="#6B6F73" fill-opacity="0.35"/>
+  <circle cx="88" cy="39" r="5" fill="#537D96" fill-opacity="0.22"/>
+</svg>
 `
 
 // DetectAll inspects the 4 target Coding Agents read-only.
@@ -140,17 +193,25 @@ func Install(env Env, hostID string) (string, error) {
 	switch hostID {
 	case "antigravity":
 		base := filepath.Join(env.HomeDir, ".gemini", "config", "plugins", "showcard")
-		if err := os.MkdirAll(filepath.Join(base, "skills", "showcard"), 0o755); err != nil {
-			return "", err
+		for _, sub := range []string{
+			filepath.Join(base, "assets"),
+			filepath.Join(base, "skills", "showcard"),
+			filepath.Join(base, "skills", "ui-mockup"),
+		} {
+			if err := os.MkdirAll(sub, 0o755); err != nil {
+				return "", err
+			}
 		}
 		pluginJSON := map[string]any{
 			"name":        "showcard",
 			"displayName": "Showcard",
-			"description": "Warm-paper interactive Showcards with same-entity Detach and Recipe Store.",
+			"description": "Warm-paper interactive Showcards and live UI mockups inline in chat, with standalone Detach windows and desktop Chalkboard.",
 			"version":     "0.1.0",
+			"logo":        "assets/logo.svg",
 			"suggestedPrompts": []string{
 				"用 Showcard 帮我画一张「倍数阶梯」对比卡片",
-				"用 Showcard 做一个可勾选行动清单",
+				"用 Showcard 做一个可交互的设置面板 UI Mockup，带方案 A/B 切换",
+				"用 Showcard 铸一张双八度钢琴卡片，并直接弹一段《小星星》",
 			},
 		}
 		mcpJSON := map[string]any{
@@ -161,6 +222,9 @@ func Install(env Env, hostID string) (string, error) {
 				},
 			},
 		}
+		if err := os.WriteFile(filepath.Join(base, "assets", "logo.svg"), []byte(showcardLogoSVG), 0o644); err != nil {
+			return "", err
+		}
 		if err := writeJSON(filepath.Join(base, "plugin.json"), pluginJSON); err != nil {
 			return "", err
 		}
@@ -170,7 +234,10 @@ func Install(env Env, hostID string) (string, error) {
 		if err := os.WriteFile(filepath.Join(base, "skills", "showcard", "SKILL.md"), []byte(triggerSkillMD), 0o644); err != nil {
 			return "", err
 		}
-		return "已安装 Antigravity 插件，无需重启即可生效", nil
+		if err := os.WriteFile(filepath.Join(base, "skills", "ui-mockup", "SKILL.md"), []byte(antigravityUIMockupSkillMD), 0o644); err != nil {
+			return "", err
+		}
+		return "已安装 Antigravity 插件（含 Showcard 与 UI Mockup 技能），无需重启即可生效", nil
 
 	case "codex":
 		_ = os.RemoveAll(filepath.Join(env.HomeDir, ".codex", "skills", "showcard"))
@@ -260,7 +327,7 @@ func codexSnippet(exe string) string {
 }
 
 func claudeSnippet(exe string) string {
-	return fmt.Sprintf("claude mcp add showcard -- %q mcp", exe)
+	return fmt.Sprintf("claude mcp add --scope user showcard -- %q mcp", exe)
 }
 
 func dshSnippet(exe string) string {

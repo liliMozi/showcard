@@ -13,6 +13,7 @@ func defaultPageOptions() mygo.PageOptions {
 	}
 	return mygo.PageOptions{
 		DevTools: devTools,
+		Autoplay: mygo.AutoplayAllow,
 	}
 }
 
