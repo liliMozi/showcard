@@ -546,6 +546,64 @@ body.is-board-interacting .sheet::after {
   background: rgba(var(--accent-rgb), 0.56);
 }
 
+/* Single-card provenance cameo avatar badge */
+.cb-card-provenance {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  z-index: 5;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-card) 86%, transparent);
+  box-shadow: 0 1px 3px rgba(35, 28, 22, 0.1);
+  opacity: 0.88;
+  transition: opacity var(--duration-fast) var(--ease-out);
+}
+
+.cb-card-shell:hover .cb-card-provenance,
+.cb-card-shell:focus-within .cb-card-provenance {
+  opacity: 1;
+}
+
+.cb-slot-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 170px;
+  min-width: 0;
+}
+
+.cb-slot-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-tile-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.card-tile-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.focus-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Multi-card slot floating frosted pill tabs (Hana .topCenterTabs overlay) */
 .cb-slot-tabs {
   pointer-events: auto;

@@ -153,6 +153,7 @@ export function apply(root) {
         transport: 'stdio',
         command: EXE_PATH,
         args: ['mcp'],
+        env: { SHOWCARD_HOST_ID: 'dsh' },
       });
       ctx.effect(() => () => {
         try { if (typeof dispose === 'function') dispose(); } catch {}

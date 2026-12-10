@@ -1083,6 +1083,29 @@ input:focus-visible {
   flex: none;
 }
 
+.detached-title-group {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-provenance-avatar {
+  display: inline-block;
+  border-radius: 999px;
+  object-fit: cover;
+  flex: none;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
+}
+
+.detached-agent-avatar {
+  width: 20px;
+  height: 20px;
+}
+
 .detached-title {
   flex: 1;
   min-width: 0;

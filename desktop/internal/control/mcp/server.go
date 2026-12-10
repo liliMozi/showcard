@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -57,6 +58,13 @@ func (s *Server) getClientName() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.clientName
+}
+
+func (s *Server) effectiveSourceClient() string {
+	if envHost := strings.TrimSpace(os.Getenv("SHOWCARD_HOST_ID")); envHost != "" {
+		return envHost
+	}
+	return strings.TrimSpace(s.getClientName())
 }
 
 // New creates a stdio MCP Apps server.
@@ -159,7 +167,7 @@ func (s *Server) handle(req rpcRequest) {
 				"name":    "showcard",
 				"version": "0.1.0",
 			},
-			"instructions": "When presenting structured comparisons, reading digests, timelines, slide decks (PPT), or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first. For installed official Hana templates (castMode: 'state', e.g. hana-folio-comparison, hana-folio-overview, hana-folio-timeline, hana-folio-slides, hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note), call show_card({ title, recipeId, state }) directly without passing html (set placeOnBoard: true to dock on the shared Infinity Chalkboard). Call list_board_cards to inspect all live cards on the shared Infinity Chalkboard across agents. To operate any live card (e.g. play melodies/chords or multi-agent duets on hana-magic-piano, click buttons, type text), call card_action({ cardId, action: 'describe_elements', agentName }) then card_action({ cardId, action: 'click_sequence', agentName, startAtUnixMs, steps: [...] }) or click_element/type_text.",
+			"instructions": "When presenting structured comparisons, reading digests, timelines, slide decks (PPT), or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first. For installed official Hana templates (castMode: 'state', e.g. hana-folio-comparison, hana-folio-overview, hana-folio-timeline, hana-folio-slides, hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note), call show_card({ title, recipeId, state }) directly without passing html. Cards minted by show_card stay private to this app until the user docks them onto the shared Infinity Chalkboard (无限黑板) via card_fork_to_board / 收到黑板. Call list_board_cards to inspect shared live cards on Infinity Chalkboard across agents. To operate any live card (e.g. play melodies/chords or multi-agent duets on hana-magic-piano, click buttons, type text), call card_action({ cardId, action: 'describe_elements', agentName }) then card_action({ cardId, action: 'click_sequence', agentName, startAtUnixMs, steps: [...] }) or click_element/type_text.",
 		})
 
 	case "notifications/initialized", "notifications/cancelled":
@@ -324,7 +332,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 		}, 0, nil
 
 	case "show_card":
-		src := s.getClientName()
+		src := s.effectiveSourceClient()
 		if src == "" {
 			src = "mcp"
 		}
@@ -334,7 +342,6 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"state":            args["state"],
 			"preferredWidthPx": args["preferredWidthPx"],
 			"recipeId":         args["recipeId"],
-			"placeOnBoard":     args["placeOnBoard"],
 			"sourceClient":     src,
 		}
 		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards", payload)
@@ -378,8 +385,9 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 	case "update_card":
 		cardID, _ := args["cardId"].(string)
 		status, data, err := s.caller.DoJSON(http.MethodPut, "/api/cards/"+url.PathEscape(cardID), map[string]any{
-			"title": args["title"],
-			"html":  args["html"],
+			"title":        args["title"],
+			"html":         args["html"],
+			"callerClient": s.effectiveSourceClient(),
 		})
 		if err != nil {
 			return nil, 0, err
@@ -502,13 +510,14 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 				"content": []map[string]any{{"type": "text", "text": "card_action requires cardId and action"}},
 			}, 0, nil
 		}
-		dispatchArgs := make(map[string]any, len(args)+1)
+		dispatchArgs := make(map[string]any, len(args)+2)
 		for k, v := range args {
 			dispatchArgs[k] = v
 		}
-		if nameStr, _ := dispatchArgs["agentName"].(string); strings.TrimSpace(nameStr) == "" {
-			if cn := s.getClientName(); cn != "" {
-				dispatchArgs["agentName"] = cn
+		if caller := s.effectiveSourceClient(); caller != "" {
+			dispatchArgs["callerClient"] = caller
+			if nameStr, _ := dispatchArgs["agentName"].(string); strings.TrimSpace(nameStr) == "" {
+				dispatchArgs["agentName"] = caller
 			}
 		}
 		timeout := 15 * time.Second
@@ -649,7 +658,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "list_board_cards",
 			"title":       "List Infinity Chalkboard Cards",
-			"description": "List all pages and live Showcards currently on the shared Infinity Chalkboard (无限黑板) and off-board collection, including cardId, title, recipeId, hasLiveSurface, and state. Use this to discover cards created by the user or other Coding Agents so multiple agents can collaborate or play music together.",
+			"description": "List all pages and shared live Showcards currently docked on the Infinity Chalkboard (无限黑板), including cardId, title, recipeId, sourceClient, hasLiveSurface, and state. Ephemeral cards summoned privately inside individual app chats are excluded until placed on the Infinity Chalkboard.",
 			"annotations": readOnly,
 			"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 			"_meta":       map[string]any{"ui": map[string]any{"visibility": []string{"model"}}},
@@ -657,7 +666,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "show_card",
 			"title":       "Render Interactive Showcard",
-			"description": "Mint and render an interactive warm-paper Showcard inline in chat and sync it to the local Showcard companion app for same-entity Detach. Pass either recipeId + state (to cast an official installed Hana template directly) or custom html.",
+			"description": "Mint and render an interactive warm-paper Showcard inline in chat (private to the summoning app until forked onto the shared Infinity Chalkboard). Pass either recipeId + state (to cast an official installed Hana template directly) or custom html.",
 			"annotations": safeWrite,
 			"inputSchema": map[string]any{
 				"type": "object",
@@ -667,7 +676,6 @@ func toolDefinitions() []map[string]any {
 					"state":            map[string]any{"type": "object", "description": "Initial card state (required for state-driven Hana Folio / Magic Cards templates)"},
 					"preferredWidthPx": map[string]any{"type": "number"},
 					"recipeId":         map[string]any{"type": "string", "description": "Installed recipe ID from list_recipes"},
-					"placeOnBoard":     map[string]any{"type": "boolean", "description": "If true, also dock this card onto the active Infinity Chalkboard page so other agents can discover it via list_board_cards"},
 				},
 				"required":             []string{"title"},
 				"additionalProperties": false,

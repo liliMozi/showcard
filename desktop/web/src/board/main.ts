@@ -5,6 +5,7 @@ import {
   installAppChromeGuards,
   type ShowcardAdapter,
 } from "../core/api";
+import { createAgentAvatarImg, resolveSourceAgentMeta } from "../core/agent-avatar";
 import { openHanaContextMenu, openHanaInlinePrompt, type HanaMenuEntry } from "../core/context-menu";
 import {
   computeCollectionEntries,
@@ -1448,8 +1449,14 @@ function renderSlotNode(
       const tabBtn = document.createElement("button");
       tabBtn.type = "button";
       tabBtn.className = `cb-slot-tab${c.cardId === activeCard.cardId ? " cb-slot-tab--active" : ""}`;
-      tabBtn.textContent = c.title || "未命名卡片";
-      tabBtn.title = "点击切换；拖动可拆出拼贴";
+      const tabAvatar = createAgentAvatarImg(c.sourceClient, 15);
+      if (tabAvatar) tabBtn.appendChild(tabAvatar);
+      const tabText = document.createElement("span");
+      tabText.className = "cb-slot-tab-label";
+      tabText.textContent = c.title || "未命名卡片";
+      tabBtn.appendChild(tabText);
+      const meta = resolveSourceAgentMeta(c.sourceClient);
+      tabBtn.title = meta ? `来自 ${meta.label} · 点击切换；拖动可拆出拼贴` : "点击切换；拖动可拆出拼贴";
       bindHanaCardDrag(tabBtn, shell, page, slot, c, async () => {
         if (c.cardId === activeCard.cardId) return;
         const nextRoot = setSlotActiveCard(page.root, slot.id, c.cardId);
@@ -1464,6 +1471,16 @@ function renderSlotNode(
       tabs.appendChild(tabBtn);
     }
     head.appendChild(tabs);
+  } else {
+    const meta = resolveSourceAgentMeta(activeCard.sourceClient);
+    if (meta) {
+      const badge = document.createElement("span");
+      badge.className = "cb-card-provenance";
+      badge.title = `来自 ${meta.label} · ${activeCard.title || "卡片"}`;
+      const img = createAgentAvatarImg(activeCard.sourceClient, 18);
+      if (img) badge.appendChild(img);
+      head.appendChild(badge);
+    }
   }
 
   bindHanaCardDrag(grabberHit, shell, page, slot, activeCard);
@@ -2167,7 +2184,12 @@ function renderCollectionCardTile(card: CardSummary, folderId: string): HTMLElem
 
   const title = document.createElement("div");
   title.className = "card-tile-title";
-  title.textContent = card.title || "未命名卡片";
+  const tileAvatar = createAgentAvatarImg(card.sourceClient, 16);
+  if (tileAvatar) title.appendChild(tileAvatar);
+  const titleSpan = document.createElement("span");
+  titleSpan.className = "card-tile-title-text";
+  titleSpan.textContent = card.title || "未命名卡片";
+  title.appendChild(titleSpan);
 
   wrap.append(tile, title);
   wrap.addEventListener("contextmenu", (ev) => {
@@ -2681,7 +2703,11 @@ function openFocusOverlay(card: CardSummary): void {
 
   const title = document.createElement("div");
   title.className = "focus-title";
-  title.textContent = card.title || "未命名卡片";
+  const focusAvatar = createAgentAvatarImg(card.sourceClient, 18);
+  if (focusAvatar) title.appendChild(focusAvatar);
+  const focusText = document.createElement("span");
+  focusText.textContent = card.title || "未命名卡片";
+  title.appendChild(focusText);
 
   const toBoardBtn = document.createElement("button");
   toBoardBtn.type = "button";

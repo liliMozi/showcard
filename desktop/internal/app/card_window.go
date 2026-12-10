@@ -245,6 +245,12 @@ func (m *cardWindowManager) HandleAction(cardID, action string, _ map[string]any
 		return map[string]any{"alwaysOnTop": next}, nil
 
 	case "dock-back":
+		if m.app != nil && m.app.board != nil {
+			_, _ = m.app.board.AddCardToPage("", cardID)
+			if m.app.srv != nil {
+				m.app.srv.NotifyBoardChange()
+			}
+		}
 		mygo.RunOnMain(func() {
 			m.app.OpenBoard()
 			win.Close()

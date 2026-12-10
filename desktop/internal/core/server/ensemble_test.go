@@ -1,10 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -129,5 +131,105 @@ func TestMultiAgentEnsembleAndBoardDiscovery(t *testing.T) {
 	mu.Unlock()
 	if c1 < 2 || c2 < 2 {
 		t.Fatalf("expected both inline clients to receive both actions (fan-out), got client1=%d client2=%d", c1, c2)
+	}
+}
+
+func TestPerAppPrivacyUntilPlacedOnBoard(t *testing.T) {
+	dir := t.TempDir()
+	cards, _ := card.Open(filepath.Join(dir, "cards.json"))
+	brd, _ := board.Open(filepath.Join(dir, "board.json"))
+	recipes, _ := recipe.Open(filepath.Join(dir, "recipes.json"))
+	sets, _ := settings.Open(filepath.Join(dir, "settings.json"))
+
+	srv, err := Start(Options{
+		DataDir:  dir,
+		Cards:    cards,
+		Board:    brd,
+		Recipes:  recipes,
+		Settings: sets,
+		HostsEnv: hosts.Env{HomeDir: t.TempDir(), DataDir: dir, ExePath: "/bin/showcard-desktop"},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Close()
+
+	// 1. Mint a private off-board card from codex.
+	priv, err := cards.Mint(card.MintInput{
+		Title:        "Codex 私密草稿卡",
+		HTML:         "<p>private</p>",
+		State:        map[string]any{"secret": "draft"},
+		SourceClient: "codex",
+	})
+	if err != nil {
+		t.Fatalf("Mint private card: %v", err)
+	}
+
+	// 2. GET /api/board/cards must NOT expose off-board private cards or any offBoardCards field.
+	resp, err := http.Get(srv.BaseURL() + "/api/board/cards")
+	if err != nil {
+		t.Fatalf("GET /api/board/cards: %v", err)
+	}
+	var rawBoard map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&rawBoard)
+	resp.Body.Close()
+	if _, hasOffBoard := rawBoard["offBoardCards"]; hasOffBoard {
+		t.Fatalf("GET /api/board/cards must not expose offBoardCards: %+v", rawBoard)
+	}
+	rawBytes, _ := json.Marshal(rawBoard)
+	if strings.Contains(string(rawBytes), priv.ID) {
+		t.Fatalf("off-board card %s leaked into /api/board/cards", priv.ID)
+	}
+
+	// 3. Cross-app action dispatch from antigravity on codex's off-board card must return 403.
+	req, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/api/cards/"+priv.ID+"/actions/dispatch", bytes.NewReader([]byte(`{"action":"read_state"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Showcard-Client", "antigravity")
+	denyResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("cross-app dispatch: %v", err)
+	}
+	var denyBody map[string]any
+	_ = json.NewDecoder(denyResp.Body).Decode(&denyBody)
+	denyResp.Body.Close()
+	if denyResp.StatusCode != http.StatusForbidden || denyBody["code"] != "CARD_PRIVATE_TO_SOURCE_APP" {
+		t.Fatalf("expected 403 CARD_PRIVATE_TO_SOURCE_APP, got status=%d body=%+v", denyResp.StatusCode, denyBody)
+	}
+
+	// 4. Same-app dispatch from codex succeeds.
+	sameReq, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/api/cards/"+priv.ID+"/actions/dispatch", bytes.NewReader([]byte(`{"action":"read_state"}`)))
+	sameReq.Header.Set("Content-Type", "application/json")
+	sameReq.Header.Set("X-Showcard-Client", "codex")
+	sameResp, err := http.DefaultClient.Do(sameReq)
+	if err != nil || sameResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected same-app codex dispatch 200, got err=%v status=%v", err, sameResp.StatusCode)
+	}
+	sameResp.Body.Close()
+
+	// 5. Forking onto Infinity Chalkboard preserves sourceClient ("codex") and opens access to hana & antigravity.
+	forkResp, err := http.Post(srv.BaseURL()+"/api/cards/"+priv.ID+"/fork-to-board", "application/json", nil)
+	if err != nil || forkResp.StatusCode != http.StatusCreated {
+		t.Fatalf("fork-to-board failed: err=%v status=%v", err, forkResp.StatusCode)
+	}
+	var forked struct {
+		OK           bool      `json:"ok"`
+		ForkedCardID string    `json:"forkedCardId"`
+		Card         card.Card `json:"card"`
+	}
+	_ = json.NewDecoder(forkResp.Body).Decode(&forked)
+	forkResp.Body.Close()
+	if forked.Card.SourceClient != "codex" {
+		t.Fatalf("expected forked card to preserve sourceClient=codex, got %q", forked.Card.SourceClient)
+	}
+
+	for _, caller := range []string{"antigravity", "hana"} {
+		aReq, _ := http.NewRequest(http.MethodPost, srv.BaseURL()+"/api/cards/"+forked.ForkedCardID+"/actions/dispatch", bytes.NewReader([]byte(`{"action":"read_state"}`)))
+		aReq.Header.Set("Content-Type", "application/json")
+		aReq.Header.Set("X-Showcard-Client", caller)
+		aResp, err := http.DefaultClient.Do(aReq)
+		if err != nil || aResp.StatusCode != http.StatusOK {
+			t.Fatalf("expected board card dispatch from %s to return 200, got err=%v status=%v", caller, err, aResp.StatusCode)
+		}
+		aResp.Body.Close()
 	}
 }

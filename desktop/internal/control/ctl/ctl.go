@@ -183,8 +183,9 @@ func runServe(dataDir, exePath string, stderr io.Writer) int {
 	home, _ := os.UserHomeDir()
 	done := make(chan struct{})
 	srv, err := server.Start(server.Options{
-		DataDir:    dataDir,
-		Mode:       "headless",
+		DataDir:       dataDir,
+		PreferredPort: server.DefaultLoopbackPort,
+		Mode:          "headless",
 		Cards:      cards,
 		Recipes:    recipes,
 		Settings:   sets,

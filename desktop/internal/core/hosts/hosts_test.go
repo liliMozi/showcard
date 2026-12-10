@@ -13,6 +13,7 @@ func TestHostsDetectInstallAndUninstallInTempDir(t *testing.T) {
 	env := Env{HomeDir: home, DataDir: data, ExePath: "/opt/bin/showcard-desktop"}
 
 	// Seed simulated host directories
+	_ = os.MkdirAll(filepath.Join(home, ".hanako"), 0o755)
 	_ = os.MkdirAll(filepath.Join(home, ".gemini", "config", "plugins"), 0o755)
 	_ = os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
 	_ = os.WriteFile(filepath.Join(home, ".codex", "config.toml"), []byte("model = \"test\"\n"), 0o600)
@@ -23,10 +24,16 @@ func TestHostsDetectInstallAndUninstallInTempDir(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(home, ".dsh", "profiles", "headless", "cordis.patch.yml"), []byte("[]\n"), 0o644)
 
 	before := DetectAll(env)
-	if len(before) != 4 {
-		t.Fatalf("expected 4 hosts, got %d", len(before))
+	if len(before) != 5 {
+		t.Fatalf("expected 5 hosts, got %d", len(before))
 	}
 	for _, h := range before {
+		if h.ID == "hana" {
+			if !h.Detected || !h.Connected {
+				t.Fatalf("expected hana native host detected=true connected=true: %+v", h)
+			}
+			continue
+		}
 		if !h.Detected || h.Connected {
 			t.Fatalf("expected detected=true connected=false for %s: %+v", h.ID, h)
 		}
@@ -110,6 +117,9 @@ func TestHostsDetectInstallAndUninstallInTempDir(t *testing.T) {
 	}
 	final := DetectAll(env)
 	for _, h := range final {
+		if h.ID == "hana" {
+			continue
+		}
 		if h.Connected {
 			t.Fatalf("expected connected=false for %s after Uninstall", h.ID)
 		}

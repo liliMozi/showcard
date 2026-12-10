@@ -118,8 +118,9 @@ func Start(dataDir, exePath string) (*App, error) {
 	}
 
 	srv, err := server.Start(server.Options{
-		DataDir:      dataDir,
-		Mode:         "gui",
+		DataDir:       dataDir,
+		PreferredPort: server.DefaultLoopbackPort,
+		Mode:          "gui",
 		Cards:        cards,
 		Board:        brd,
 		Recipes:      recipes,

@@ -7,6 +7,7 @@ import {
   type ShowcardAdapter,
 } from "../core/api";
 import type { AppSettings } from "../core/board-model";
+import { createAgentAvatarImg } from "../core/agent-avatar";
 import { openHanaContextMenu } from "../core/context-menu";
 import { closeIcon, copyIcon } from "../core/icons";
 
@@ -223,6 +224,8 @@ function renderConnect(): void {
     const dot = document.createElement("span");
     dot.className = `status-dot ${host.connected ? "status-dot--on" : ""}`;
 
+    const avatar = createAgentAvatarImg(host.id, 22);
+
     const name = document.createElement("span");
     name.className = "agent-name";
     name.textContent = host.name;
@@ -244,7 +247,7 @@ function renderConnect(): void {
     const actBtn = document.createElement("button");
     actBtn.type = "button";
     actBtn.className = `hana-btn hana-btn--sm ${host.connected ? "hana-btn--active" : ""}`;
-    actBtn.textContent = host.connected ? "已接入" : "接入";
+    actBtn.textContent = !host.canAutoInstall && host.connected ? "已内置" : host.connected ? "已接入" : "接入";
     actBtn.addEventListener("click", async () => {
       actBtn.disabled = true;
       try {
@@ -259,7 +262,11 @@ function renderConnect(): void {
       }
     });
 
-    row.append(dot, name, mode, copyBtn, actBtn);
+    if (avatar) {
+      row.append(dot, avatar, name, mode, copyBtn, actBtn);
+    } else {
+      row.append(dot, name, mode, copyBtn, actBtn);
+    }
     list.appendChild(row);
   }
   agentsBlock.appendChild(list);

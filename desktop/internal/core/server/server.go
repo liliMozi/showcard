@@ -34,10 +34,15 @@ type DaemonInfo struct {
 	StartedAt string `json:"startedAt"`
 }
 
+// DefaultLoopbackPort is the well-known preferred loopback TCP port for the local
+// Showcard companion daemon (falling back to an ephemeral port if already occupied).
+const DefaultLoopbackPort = 41937
+
 // Options configures the local Showcard companion HTTP server.
 type Options struct {
 	DataDir        string
 	Port           int
+	PreferredPort  int
 	Mode           string // "gui" or "headless"
 	Cards          *card.Store
 	Board          *board.Store
@@ -84,7 +89,14 @@ func Start(opts Options) (*Server, error) {
 		}
 		opts.Board = b
 	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", opts.Port))
+	var ln net.Listener
+	var err error
+	if opts.Port == 0 && opts.PreferredPort > 0 {
+		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", opts.PreferredPort))
+	}
+	if ln == nil {
+		ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", opts.Port))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -344,12 +356,21 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "card": c, "viewUrl": s.ViewURL(c)})
 		case http.MethodPut:
+			existing, ok := s.opts.Cards.Get(cardID)
+			if !ok {
+				writeCardErr(w, card.ErrNotFound)
+				return
+			}
 			var req struct {
-				Title string `json:"title"`
-				HTML  string `json:"html"`
+				Title        string `json:"title"`
+				HTML         string `json:"html"`
+				CallerClient string `json:"callerClient"`
 			}
 			if err := decodeJSON(r, &req); err != nil {
 				writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+			if !s.checkOffBoardAccess(w, r, existing, req.CallerClient) {
 				return
 			}
 			c, err := s.opts.Cards.UpdateHTML(cardID, req.Title, req.HTML)
@@ -576,6 +597,10 @@ func (s *Server) handleCardByID(w http.ResponseWriter, r *http.Request) {
 			}
 			if payload == nil {
 				payload = map[string]any{}
+			}
+			bodyCaller, _ := payload["callerClient"].(string)
+			if !s.checkOffBoardAccess(w, r, c, bodyCaller) {
+				return
 			}
 			actName, _ := payload["action"].(string)
 			if actName == "read_state" && !s.actions.HasActiveSurface(cardID) {
@@ -845,6 +870,48 @@ func collectLayoutCardIDs(n *board.LayoutNode, seen map[string]bool, out *[]stri
 	}
 }
 
+func (s *Server) onBoardCardSet() map[string]bool {
+	onBoard := map[string]bool{}
+	if s.opts.Board == nil {
+		return onBoard
+	}
+	doc := s.opts.Board.Get()
+	for _, p := range doc.Pages {
+		var ids []string
+		seen := map[string]bool{}
+		collectLayoutCardIDs(p.Root, seen, &ids)
+		for _, cid := range ids {
+			onBoard[cid] = true
+		}
+	}
+	return onBoard
+}
+
+func (s *Server) isCardOnBoard(cardID string) bool {
+	return s.onBoardCardSet()[cardID]
+}
+
+func (s *Server) checkOffBoardAccess(w http.ResponseWriter, r *http.Request, c card.Card, bodyCaller string) bool {
+	if s.isCardOnBoard(c.ID) {
+		return true
+	}
+	caller := strings.TrimSpace(r.Header.Get("X-Showcard-Client"))
+	if caller == "" {
+		caller = strings.TrimSpace(bodyCaller)
+	}
+	ownerCanon := card.CanonicalSourceAgent(c.SourceClient)
+	callerCanon := card.CanonicalSourceAgent(caller)
+	if ownerCanon != "" && callerCanon != "" && ownerCanon != callerCanon {
+		writeJSON(w, http.StatusForbidden, map[string]any{
+			"ok":    false,
+			"code":  "CARD_PRIVATE_TO_SOURCE_APP",
+			"error": "card belongs privately to " + ownerCanon + " until placed on Infinity Chalkboard",
+		})
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleBoardCards(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
@@ -872,7 +939,6 @@ func (s *Server) handleBoardCards(w http.ResponseWriter, r *http.Request) {
 	}
 
 	doc := s.opts.Board.Get()
-	onBoard := map[string]bool{}
 	pagesOut := make([]map[string]any, 0, len(doc.Pages))
 	for _, p := range doc.Pages {
 		var pageCardIDs []string
@@ -880,7 +946,6 @@ func (s *Server) handleBoardCards(w http.ResponseWriter, r *http.Request) {
 		collectLayoutCardIDs(p.Root, pageSeen, &pageCardIDs)
 		cardsOut := make([]map[string]any, 0, len(pageCardIDs))
 		for _, cid := range pageCardIDs {
-			onBoard[cid] = true
 			if c, ok := cardMap[cid]; ok {
 				cardsOut = append(cardsOut, summarize(c))
 			}
@@ -892,17 +957,10 @@ func (s *Server) handleBoardCards(w http.ResponseWriter, r *http.Request) {
 			"cards":  cardsOut,
 		})
 	}
-	offBoard := make([]map[string]any, 0)
-	for _, c := range allCards {
-		if !onBoard[c.ID] {
-			offBoard = append(offBoard, summarize(c))
-		}
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":            true,
-		"activePageId":  doc.ActivePageID,
-		"pages":         pagesOut,
-		"offBoardCards": offBoard,
+		"ok":           true,
+		"activePageId": doc.ActivePageID,
+		"pages":        pagesOut,
 	})
 }
 

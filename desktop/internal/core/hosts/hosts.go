@@ -60,7 +60,8 @@ When the user asks for a visual summary card, comparison table, timeline, PPT sl
    - Call ` + "`card_detach({ cardId })`" + ` when the user asks to pop a card out into a standalone desktop window.
    - Call ` + "`card_fork_to_board({ cardId })`" + ` when the user asks to fork a card instance onto their Showcard desktop Chalkboard.
 6. **Shared Chalkboard & Live card operation (` + "`list_board_cards`" + ` & ` + "`card_action`" + `)**:
-   - Call ` + "`list_board_cards`" + ` to inspect all live cards currently docked on the shared Infinity Chalkboard (无限黑板) across agents, or pass ` + "`placeOnBoard: true`" + ` to ` + "`show_card`" + `.
+   - Cards summoned by ` + "`show_card`" + ` stay private to this app until the user clicks ` + "`收到黑板`" + ` or asks for ` + "`card_fork_to_board({ cardId })`" + `.
+   - Call ` + "`list_board_cards`" + ` to inspect shared live cards currently docked on the Infinity Chalkboard (无限黑板) across agents.
    - Call ` + "`card_action({ cardId, action: \"describe_elements\", agentName })`" + ` first to read visible interactive controls and their ` + "`elementId`" + `s (on ` + "`hana-magic-piano`" + `, every key reports its ` + "`label`" + ` like ` + "`C4`" + `–` + "`C6`" + ` and ` + "`midi`" + ` ` + "`60`" + `–` + "`84`" + `).
    - Call ` + "`card_action({ cardId, action: \"click_sequence\", agentName, startAtUnixMs, steps: [{ elementIds: [...], atMs, holdMs }, ...] })`" + ` to play melodies, polyphonic chords, or synchronized multi-agent duets directly on the piano card (each agent gets a distinct colored ripple), or ` + "`click_element`" + ` / ` + "`type_text`" + ` / ` + "`drag_element`" + ` / ` + "`press_key`" + ` on any interactive card.
 `
@@ -137,7 +138,21 @@ func DetectAll(env Env) []HostStatus {
 	dshPatch := filepath.Join(env.DataDir, "dsh-showcard-patch.yml")
 	dshConnected := fileExists(dshPatch)
 
+	hanaDir := filepath.Join(env.HomeDir, ".hanako")
+	hanaDetected := dirExists(hanaDir) || dirExists("/Applications/HanaAgent.app")
+
 	return []HostStatus{
+		{
+			ID:             "hana",
+			Name:           "小花 (HanaAgent)",
+			Detected:       hanaDetected,
+			Connected:      hanaDetected,
+			InlineMode:     "native-app",
+			InlineLabel:    "内置无限黑板 App（与会话内卡片零冲突）",
+			ConfigPath:     hanaDir,
+			Snippet:        "小花内置 showcard-board 应用，启动 Showcard 后自动连通无限黑板（无需配置 MCP）。",
+			CanAutoInstall: false,
+		},
 		{
 			ID:             "antigravity",
 			Name:           "Antigravity",
@@ -192,6 +207,9 @@ func Install(env Env, hostID string) (string, error) {
 		return "", fmt.Errorf("executable path is empty")
 	}
 	switch hostID {
+	case "hana":
+		return "小花已内置无限黑板桥接 App（showcard-board），启动 Showcard 后自动连通，无需额外配置", nil
+
 	case "antigravity":
 		base := filepath.Join(env.HomeDir, ".gemini", "config", "plugins", "showcard")
 		for _, sub := range []string{
@@ -220,6 +238,9 @@ func Install(env Env, hostID string) (string, error) {
 				"showcard": map[string]any{
 					"command": exe,
 					"args":    []string{"mcp"},
+					"env": map[string]string{
+						"SHOWCARD_HOST_ID": "antigravity",
+					},
 				},
 			},
 		}
@@ -251,7 +272,7 @@ func Install(env Env, hostID string) (string, error) {
 			existing = string(b)
 			_ = os.WriteFile(cfgPath+".showcard.bak", b, 0o600)
 		}
-		block := fmt.Sprintf("\n# BEGIN SHOWCARD MCP\n[mcp_servers.showcard]\ncommand = %q\nargs = [\"mcp\"]\nenabled = true\n# END SHOWCARD MCP\n", exe)
+		block := fmt.Sprintf("\n# BEGIN SHOWCARD MCP\n[mcp_servers.showcard]\ncommand = %q\nargs = [\"mcp\"]\nenabled = true\nenv = { SHOWCARD_HOST_ID = \"codex\" }\n# END SHOWCARD MCP\n", exe)
 		updated := upsertMarkedBlock(existing, "# BEGIN SHOWCARD MCP", "# END SHOWCARD MCP", block)
 		if err := os.WriteFile(cfgPath, []byte(updated), 0o600); err != nil {
 			return "", err
@@ -297,6 +318,8 @@ func Install(env Env, hostID string) (string, error) {
 // Uninstall removes the Showcard integration for a single Coding Agent.
 func Uninstall(env Env, hostID string) error {
 	switch hostID {
+	case "hana":
+		return nil
 	case "antigravity":
 		return os.RemoveAll(filepath.Join(env.HomeDir, ".gemini", "config", "plugins", "showcard"))
 	case "codex":
@@ -320,19 +343,19 @@ func Uninstall(env Env, hostID string) error {
 }
 
 func antigravitySnippet(exe string) string {
-	return fmt.Sprintf("{\n  \"mcpServers\": {\n    \"showcard\": {\n      \"command\": %q,\n      \"args\": [\"mcp\"]\n    }\n  }\n}", exe)
+	return fmt.Sprintf("{\n  \"mcpServers\": {\n    \"showcard\": {\n      \"command\": %q,\n      \"args\": [\"mcp\"],\n      \"env\": {\n        \"SHOWCARD_HOST_ID\": \"antigravity\"\n      }\n    }\n  }\n}", exe)
 }
 
 func codexSnippet(exe string) string {
-	return fmt.Sprintf("[mcp_servers.showcard]\ncommand = %q\nargs = [\"mcp\"]\nenabled = true", exe)
+	return fmt.Sprintf("[mcp_servers.showcard]\ncommand = %q\nargs = [\"mcp\"]\nenabled = true\nenv = { SHOWCARD_HOST_ID = \"codex\" }", exe)
 }
 
 func claudeSnippet(exe string) string {
-	return fmt.Sprintf("claude mcp add --scope user showcard -- %q mcp", exe)
+	return fmt.Sprintf("claude mcp add --scope user -e SHOWCARD_HOST_ID=claude showcard -- %q mcp", exe)
 }
 
 func dshSnippet(exe string) string {
-	return fmt.Sprintf("- id: mcp-showcard\n  name: '@deepseek-ai/dsh-mcp-client'\n  config:\n    serverName: showcard\n    transport: stdio\n    command: %q\n    args:\n      - \"mcp\"", exe)
+	return fmt.Sprintf("- id: mcp-showcard\n  name: '@deepseek-ai/dsh-mcp-client'\n  config:\n    serverName: showcard\n    transport: stdio\n    command: %q\n    args:\n      - \"mcp\"\n    env:\n      SHOWCARD_HOST_ID: dsh", exe)
 }
 
 func upsertMarkedBlock(src, startMarker, endMarker, replacement string) string {

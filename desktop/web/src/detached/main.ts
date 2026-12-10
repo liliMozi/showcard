@@ -5,6 +5,7 @@ import {
   LoopbackAdapter,
   type ShowcardAdapter,
 } from "../core/api";
+import { resolveSourceAgentMeta } from "../core/agent-avatar";
 import { openHanaContextMenu } from "../core/context-menu";
 import {
   closeIcon,
@@ -25,6 +26,7 @@ const params = new URLSearchParams(location.search);
 const cardId = params.get("cardId") ?? "";
 
 const titleEl = document.getElementById("detached-title")!;
+const avatarEl = document.getElementById("detached-agent-avatar") as HTMLImageElement | null;
 const bodyEl = document.getElementById("detached-body")!;
 const toastEl = document.getElementById("toast")!;
 
@@ -146,6 +148,17 @@ async function init(): Promise<void> {
   );
   titleEl.textContent = cardRes.card.title || "Showcard";
   document.title = cardRes.card.title || "Showcard";
+  if (avatarEl) {
+    const meta = resolveSourceAgentMeta(cardRes.card.sourceClient, theme === "midnight");
+    if (meta) {
+      avatarEl.src = meta.avatarUrl;
+      avatarEl.alt = meta.label;
+      avatarEl.title = `来自 ${meta.label}`;
+      avatarEl.hidden = false;
+    } else {
+      avatarEl.hidden = true;
+    }
+  }
   pinned = Boolean(cardRes.card.pinned);
   alwaysOnTop = Boolean((winState as { alwaysOnTop?: boolean }).alwaysOnTop);
   fullScreen = Boolean((winState as { fullScreen?: boolean }).fullScreen);

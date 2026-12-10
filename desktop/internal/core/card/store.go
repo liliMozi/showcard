@@ -415,6 +415,30 @@ func (s *Store) SetPinned(cardID string, pinned bool) (Card, error) {
 	return cp, nil
 }
 
+// CanonicalSourceAgent normalizes a raw sourceClient or host identifier into a
+// canonical agent family ("antigravity" | "codex" | "claude" | "dsh" | "hana"),
+// or "" when the card was minted locally without a known external host.
+func CanonicalSourceAgent(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" || s == "mcp" {
+		return ""
+	}
+	switch {
+	case strings.Contains(s, "antigravity") || strings.Contains(s, "exa-"):
+		return "antigravity"
+	case strings.Contains(s, "codex") || strings.Contains(s, "chatgpt") || strings.Contains(s, "openai"):
+		return "codex"
+	case strings.Contains(s, "claude"):
+		return "claude"
+	case strings.Contains(s, "dsh") || strings.Contains(s, "deepseek"):
+		return "dsh"
+	case strings.Contains(s, "hana") || strings.Contains(s, "小花"):
+		return "hana"
+	default:
+		return ""
+	}
+}
+
 // PinFork forks the card's current state into an independent resident entity (Showcard 1.0 §3.2).
 func (s *Store) PinFork(cardID string) (Card, error) {
 	s.mu.Lock()

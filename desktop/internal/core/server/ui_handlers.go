@@ -104,10 +104,14 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	list := s.opts.Cards.List()
+	onBoard := s.onBoardCardSet()
 	ids := make([]string, 0, len(list))
 	themeParam := s.resolvedThemeParam()
 	cardsOut := make([]map[string]any, 0, len(list))
 	for _, c := range list {
+		if !c.Pinned && !onBoard[c.ID] {
+			continue
+		}
 		ids = append(ids, c.ID)
 		viewURL := s.ViewURL(c)
 		cardsOut = append(cardsOut, map[string]any{
