@@ -103,7 +103,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	if !s.requireUIToken(w, r) {
 		return
 	}
-	list := s.opts.Cards.List()
+	list := s.opts.Cards.ListMeta()
 	onBoard := s.onBoardCardSet()
 	ids := make([]string, 0, len(list))
 	themeParam := s.resolvedThemeParam()

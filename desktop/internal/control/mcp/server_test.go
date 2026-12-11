@@ -228,3 +228,181 @@ func TestConcurrentCardActionAndInlinePollReply(t *testing.T) {
 		t.Fatalf("Serve error: %v", err)
 	}
 }
+
+type failingPollCaller struct{}
+
+func (failingPollCaller) DoJSON(method, path string, reqBody any) (int, map[string]any, error) {
+	return 0, nil, io.ErrUnexpectedEOF
+}
+
+func TestInstantShutdownOnEOFWithInFlightPolls(t *testing.T) {
+	dir := t.TempDir()
+	cards, _ := card.Open(filepath.Join(dir, "cards.json"))
+	recipes, _ := recipe.Open(filepath.Join(dir, "recipes.json"))
+	sets, _ := settings.Open(filepath.Join(dir, "settings.json"))
+	srv, err := server.Start(server.Options{
+		DataDir:  dir,
+		Cards:    cards,
+		Recipes:  recipes,
+		Settings: sets,
+		HostsEnv: hosts.Env{HomeDir: t.TempDir(), DataDir: dir, ExePath: "/bin/showcard-desktop"},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Close()
+
+	minted, err := cards.Mint(card.MintInput{Title: "Poll Card", HTML: "<div>ok</div>"})
+	if err != nil {
+		t.Fatalf("Mint: %v", err)
+	}
+
+	inR, inW := io.Pipe()
+	mcpSrv := New(inR, io.Discard, client.New(dir, ""))
+	done := make(chan error, 1)
+	go func() {
+		done <- mcpSrv.Serve()
+	}()
+
+	// Launch 32 concurrent 8-second long-polls.
+	for i := 1; i <= 32; i++ {
+		b, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      i,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name":      "card_action_poll",
+				"arguments": map[string]any{"cardId": minted.ID, "clientId": "c", "waitMs": 8000},
+			},
+		})
+		_, _ = inW.Write(append(b, '\n'))
+	}
+	time.Sleep(40 * time.Millisecond)
+
+	start := time.Now()
+	_ = inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("Serve error: %v", err)
+	}
+	elapsed := time.Since(start)
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("expected instant shutdown on EOF (<200ms), took %v", elapsed)
+	}
+	t.Logf("EOF shutdown with 32 in-flight 8s long-polls completed in %v", elapsed)
+}
+
+func TestRequestCancellationAndDaemonTransientResilience(t *testing.T) {
+	// 1. Transient daemon error during card_action_poll must return non-error idle result (never markStale).
+	inR1, inW1 := io.Pipe()
+	outR1, outW1 := io.Pipe()
+	mcpSrv := New(inR1, outW1, failingPollCaller{})
+	done1 := make(chan error, 1)
+	go func() {
+		done1 <- mcpSrv.Serve()
+		_ = outW1.Close()
+	}()
+	reqLine, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      99,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "card_action_poll",
+			"arguments": map[string]any{"cardId": "card-abc", "clientId": "c1", "waitMs": 1000},
+		},
+	})
+	_, _ = inW1.Write(append(reqLine, '\n'))
+	line, err := bufio.NewReader(outR1).ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	_ = inW1.Close()
+	if err := <-done1; err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(line), &resp); err != nil {
+		t.Fatalf("unmarshal response: %v (%s)", err, string(line))
+	}
+	if _, hasErr := resp["error"]; hasErr {
+		t.Fatalf("card_action_poll must not emit JSON-RPC protocol error on transient failure: %s", string(line))
+	}
+	res := resp["result"].(map[string]any)
+	if res["isError"] == true {
+		t.Fatalf("card_action_poll must return calm non-error idle response on transient failure: %s", string(line))
+	}
+	sc := res["structuredContent"].(map[string]any)
+	if sc["transient"] != true || sc["pending"] != false {
+		t.Fatalf("expected transient=true pending=false, got: %v", sc)
+	}
+
+	// 2. notifications/cancelled must abort an in-flight long-poll immediately.
+	dir := t.TempDir()
+	cards, _ := card.Open(filepath.Join(dir, "cards.json"))
+	recipes, _ := recipe.Open(filepath.Join(dir, "recipes.json"))
+	sets, _ := settings.Open(filepath.Join(dir, "settings.json"))
+	srv, err := server.Start(server.Options{
+		DataDir:  dir,
+		Cards:    cards,
+		Recipes:  recipes,
+		Settings: sets,
+		HostsEnv: hosts.Env{HomeDir: t.TempDir(), DataDir: dir, ExePath: "/bin/showcard-desktop"},
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer srv.Close()
+	minted, _ := cards.Mint(card.MintInput{Title: "Cancel Card", HTML: "<div>ok</div>"})
+
+	inR, inW := io.Pipe()
+	var cancelOut bytes.Buffer
+	mcpSrv2 := New(inR, &cancelOut, client.New(dir, ""))
+	done := make(chan error, 1)
+	go func() { done <- mcpSrv2.Serve() }()
+
+	pollReq, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      77,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "card_action_poll",
+			"arguments": map[string]any{"cardId": minted.ID, "clientId": "cancel-1", "waitMs": 8000},
+		},
+	})
+	_, _ = inW.Write(append(pollReq, '\n'))
+	time.Sleep(30 * time.Millisecond)
+
+	cancelNotif, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "notifications/cancelled",
+		"params":  map[string]any{"requestId": 77},
+	})
+	_, _ = inW.Write(append(cancelNotif, '\n'))
+	time.Sleep(40 * time.Millisecond)
+
+	_ = inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("Serve cancel: %v", err)
+	}
+	if strings.Contains(cancelOut.String(), `"id":77`) {
+		t.Fatalf("cancelled request 77 should not emit stale response: %s", cancelOut.String())
+	}
+}
+
+func BenchmarkMCPToolsListAndResourceRead(b *testing.B) {
+	reqList := rpcRequest{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/list"}
+	reqRead := rpcRequest{JSONRPC: "2.0", ID: json.RawMessage("2"), Method: "resources/read", Params: json.RawMessage(`{"uri":"ui://showcard/card-v2.html"}`)}
+	srv := New(strings.NewReader(""), io.Discard, nil)
+
+	b.Run("tools_list", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			srv.handle(reqList)
+		}
+	})
+	b.Run("resources_read", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			srv.handle(reqRead)
+		}
+	})
+}

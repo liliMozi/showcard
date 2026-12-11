@@ -28,21 +28,27 @@ var (
 	ErrInvalidInput   = errors.New("CARD_INVALID_INPUT")
 )
 
-var secretPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
-	regexp.MustCompile(`sk-[A-Za-z0-9]{20,}`),
-	regexp.MustCompile(`ghp_[A-Za-z0-9]{36}`),
-	regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`),
-	regexp.MustCompile(`Bearer [A-Za-z0-9._~+/-]{20,}`),
+type secretRule struct {
+	anchor string
+	re     *regexp.Regexp
+}
+
+var secretRules = []secretRule{
+	{anchor: "AKIA", re: regexp.MustCompile(`AKIA[0-9A-Z]{16}`)},
+	{anchor: "sk-", re: regexp.MustCompile(`sk-[A-Za-z0-9]{20,}`)},
+	{anchor: "ghp_", re: regexp.MustCompile(`ghp_[A-Za-z0-9]{36}`)},
+	{anchor: "PRIVATE KEY-----", re: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
+	{anchor: "Bearer ", re: regexp.MustCompile(`Bearer [A-Za-z0-9._~+/-]{20,}`)},
 }
 
 // ContainsSecret checks Showcard 1.0 §7.3 minimum secret patterns without echoing matched text.
+// Uses literal substring pre-filtering to avoid regex engine overhead on clean inputs.
 func ContainsSecret(text string) bool {
 	if text == "" {
 		return false
 	}
-	for _, re := range secretPatterns {
-		if re.MatchString(text) {
+	for _, r := range secretRules {
+		if strings.Contains(text, r.anchor) && r.re.MatchString(text) {
 			return true
 		}
 	}
@@ -86,21 +92,43 @@ type MintInput struct {
 	RecipeID         string
 }
 
-// Store manages all Showcard entities with atomic JSON persistence and live subscriptions.
-type Store struct {
-	mu           sync.RWMutex
-	path         string
-	cards        map[string]*Card
-	onChange     []func()
-	onDetach     []func(cardID string)
-	stateSubs    map[string]map[chan StateEvent]struct{}
+const (
+	walCompactOpsThreshold   = 64
+	walCompactBytesThreshold = 256 * 1024
+)
+
+type walRecord struct {
+	Op            string          `json:"op"` // "put" | "patch" | "del"
+	ID            string          `json:"id"`
+	Card          json.RawMessage `json:"card,omitempty"`
+	State         json.RawMessage `json:"state,omitempty"`
+	StateRevision int             `json:"rev,omitempty"`
+	Detached      bool            `json:"detached"`
+	DetachedAt    string          `json:"detachedAt,omitempty"`
+	Pinned        bool            `json:"pinned"`
+	UpdatedAt     string          `json:"updatedAt,omitempty"`
 }
 
-// Open loads persisted cards from path (or starts empty if absent).
+// Store manages all Showcard entities with amortized Delta-WAL atomic persistence and live subscriptions.
+type Store struct {
+	mu        sync.RWMutex
+	path      string
+	cards     map[string]*Card
+	encoded   map[string][]byte
+	walFile   *os.File
+	walOps    int
+	walBytes  int
+	onChange  []func()
+	onDetach  []func(cardID string)
+	stateSubs map[string]map[chan StateEvent]struct{}
+}
+
+// Open loads persisted cards from path (replaying any uncommitted WAL records) or starts empty if absent.
 func Open(path string) (*Store, error) {
 	st := &Store{
 		path:      path,
 		cards:     map[string]*Card{},
+		encoded:   map[string][]byte{},
 		stateSubs: map[string]map[chan StateEvent]struct{}{},
 	}
 	if data, err := os.ReadFile(path); err == nil && len(data) > 0 {
@@ -117,7 +145,88 @@ func Open(path string) (*Store, error) {
 			}
 		}
 	}
+	if path != "" {
+		if walData, err := os.ReadFile(path + ".wal"); err == nil && len(walData) > 0 {
+			applied := 0
+			for _, line := range bytes.Split(walData, []byte{'\n'}) {
+				line = bytes.TrimSpace(line)
+				if len(line) == 0 {
+					continue
+				}
+				var rec walRecord
+				if err := json.Unmarshal(line, &rec); err != nil || rec.ID == "" {
+					// Tolerate a truncated trailing line from a torn crash write.
+					continue
+				}
+				switch rec.Op {
+				case "put":
+					if len(rec.Card) == 0 {
+						continue
+					}
+					var c Card
+					if err := json.Unmarshal(rec.Card, &c); err != nil {
+						continue
+					}
+					if c.State == nil {
+						c.State = map[string]any{}
+					}
+					st.cards[rec.ID] = &c
+					st.encoded[rec.ID] = append([]byte(nil), rec.Card...)
+					applied++
+				case "patch":
+					c := st.cards[rec.ID]
+					if c == nil {
+						continue
+					}
+					if len(rec.State) > 0 {
+						var stMap map[string]any
+						if err := json.Unmarshal(rec.State, &stMap); err == nil {
+							if stMap == nil {
+								stMap = map[string]any{}
+							}
+							c.State = stMap
+						}
+					}
+					if rec.StateRevision > 0 {
+						c.StateRevision = rec.StateRevision
+					}
+					c.Detached = rec.Detached
+					c.DetachedAt = rec.DetachedAt
+					c.Pinned = rec.Pinned
+					if rec.UpdatedAt != "" {
+						c.UpdatedAt = rec.UpdatedAt
+					}
+					delete(st.encoded, rec.ID)
+					applied++
+				case "del":
+					delete(st.cards, rec.ID)
+					delete(st.encoded, rec.ID)
+					applied++
+				}
+			}
+			if applied > 0 {
+				_ = st.compactLocked()
+			} else {
+				_ = os.Remove(path + ".wal")
+			}
+		}
+	}
 	return st, nil
+}
+
+// Flush compacts any pending WAL records into cards.json and removes the WAL file.
+func (s *Store) Flush() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.path == "" || (s.walOps == 0 && s.walFile == nil) {
+		return nil
+	}
+	return s.compactLocked()
+}
+
+// Close flushes pending WAL records and closes any open WAL file descriptor.
+func (s *Store) Close() error {
+	return s.Flush()
 }
 
 // OnChange registers a callback invoked whenever cards are created, updated, detached, pinned, or deleted.
@@ -228,7 +337,7 @@ func (s *Store) Mint(in MintInput) (Card, error) {
 
 	s.mu.Lock()
 	s.cards[c.ID] = c
-	err = s.persistLocked()
+	err = s.persistPutLocked(c)
 	cp := cloneCard(c)
 	s.mu.Unlock()
 	if err != nil {
@@ -257,7 +366,7 @@ func (s *Store) UpdateHTML(cardID, title, html string) (Card, error) {
 	}
 	c.StateRevision++
 	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	err := s.persistLocked()
+	err := s.persistPutLocked(c)
 	s.broadcastStateLocked(c)
 	cp := cloneCard(c)
 	s.mu.Unlock()
@@ -277,6 +386,45 @@ func (s *Store) Get(cardID string) (Card, bool) {
 		return Card{}, false
 	}
 	return cloneCard(c), true
+}
+
+// Count returns the total number of stored cards in O(1) with zero allocations.
+func (s *Store) Count() int {
+	s.mu.RLock()
+	n := len(s.cards)
+	s.mu.RUnlock()
+	return n
+}
+
+// ListMeta returns all cards sorted by Pinned/UpdatedAt without copying HTML or cloning State maps.
+func (s *Store) ListMeta() []Card {
+	s.mu.RLock()
+	out := make([]Card, 0, len(s.cards))
+	for _, c := range s.cards {
+		out = append(out, Card{
+			ID:               c.ID,
+			Title:            c.Title,
+			StateRevision:    c.StateRevision,
+			Ticket:           c.Ticket,
+			PreferredWidthPx: c.PreferredWidthPx,
+			Detached:         c.Detached,
+			Pinned:           c.Pinned,
+			ForkedFrom:       c.ForkedFrom,
+			SourceClient:     c.SourceClient,
+			RecipeID:         c.RecipeID,
+			CreatedAt:        c.CreatedAt,
+			UpdatedAt:        c.UpdatedAt,
+			DetachedAt:       c.DetachedAt,
+		})
+	}
+	s.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Pinned != out[j].Pinned {
+			return out[i].Pinned
+		}
+		return out[i].UpdatedAt > out[j].UpdatedAt
+	})
+	return out
 }
 
 // List returns all cards sorted by UpdatedAt descending.
@@ -311,11 +459,11 @@ func (s *Store) SetState(cardID, key string, value any, stateObj map[string]any,
 	case stateObj != nil:
 		next = cloneMap(c.State)
 		for k, v := range stateObj {
-			next[k] = v
+			next[k] = cloneValue(v)
 		}
 	case key != "":
 		next = cloneMap(c.State)
-		next[key] = value
+		next[key] = cloneValue(value)
 	default:
 		s.mu.Unlock()
 		return Card{}, ErrInvalidInput
@@ -336,7 +484,7 @@ func (s *Store) SetState(cardID, key string, value any, stateObj map[string]any,
 	c.State = next
 	c.StateRevision++
 	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	err = s.persistLocked()
+	err = s.persistPatchLocked(c, serialized)
 	s.broadcastStateLocked(c)
 	cp := cloneCard(c)
 	s.mu.Unlock()
@@ -359,7 +507,7 @@ func (s *Store) Detach(cardID string) (Card, error) {
 	c.Detached = true
 	c.DetachedAt = now
 	c.UpdatedAt = now
-	err := s.persistLocked()
+	err := s.persistPatchLocked(c, nil)
 	s.broadcastStateLocked(c)
 	cp := cloneCard(c)
 	detachCbs := append([]func(string){}, s.onDetach...)
@@ -384,7 +532,7 @@ func (s *Store) SetDetached(cardID string, detached bool) error {
 	}
 	c.Detached = detached
 	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	err := s.persistLocked()
+	err := s.persistPatchLocked(c, nil)
 	s.broadcastStateLocked(c)
 	s.mu.Unlock()
 	if err != nil {
@@ -404,7 +552,7 @@ func (s *Store) SetPinned(cardID string, pinned bool) (Card, error) {
 	}
 	c.Pinned = pinned
 	c.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	err := s.persistLocked()
+	err := s.persistPatchLocked(c, nil)
 	s.broadcastStateLocked(c)
 	cp := cloneCard(c)
 	s.mu.Unlock()
@@ -465,7 +613,7 @@ func (s *Store) PinFork(cardID string) (Card, error) {
 		UpdatedAt:        now,
 	}
 	s.cards[fork.ID] = fork
-	err := s.persistLocked()
+	err := s.persistPutLocked(fork)
 	cp := cloneCard(fork)
 	s.mu.Unlock()
 	if err != nil {
@@ -483,7 +631,8 @@ func (s *Store) Delete(cardID string) error {
 		return ErrNotFound
 	}
 	delete(s.cards, cardID)
-	err := s.persistLocked()
+	delete(s.encoded, cardID)
+	err := s.persistDeleteLocked(cardID)
 	s.mu.Unlock()
 	if err != nil {
 		return err
@@ -521,22 +670,141 @@ func (s *Store) ExportZip(cardID string) ([]byte, string, error) {
 	return buf.Bytes(), slugify(c.Title) + ".card.zip", nil
 }
 
-func (s *Store) persistLocked() error {
+func (s *Store) walPath() string {
+	return s.path + ".wal"
+}
+
+func (s *Store) appendWALLocked(rec walRecord) error {
+	if s.path == "" {
+		return nil
+	}
+	if s.walFile == nil {
+		if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+			return err
+		}
+		f, err := os.OpenFile(s.walPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err != nil {
+			return err
+		}
+		s.walFile = f
+	}
+	line, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
+	n, err := s.walFile.Write(line)
+	if err != nil {
+		_ = s.walFile.Close()
+		s.walFile = nil
+		return err
+	}
+	s.walOps++
+	s.walBytes += n
+	if s.walOps >= walCompactOpsThreshold || s.walBytes >= walCompactBytesThreshold {
+		return s.compactLocked()
+	}
+	return nil
+}
+
+func (s *Store) persistPutLocked(c *Card) error {
+	if s.path == "" {
+		return nil
+	}
+	enc, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	s.encoded[c.ID] = enc
+	return s.appendWALLocked(walRecord{
+		Op:   "put",
+		ID:   c.ID,
+		Card: json.RawMessage(enc),
+	})
+}
+
+func (s *Store) persistPatchLocked(c *Card, serializedState []byte) error {
+	if s.path == "" {
+		return nil
+	}
+	delete(s.encoded, c.ID)
+	return s.appendWALLocked(walRecord{
+		Op:            "patch",
+		ID:            c.ID,
+		State:         json.RawMessage(serializedState),
+		StateRevision: c.StateRevision,
+		Detached:      c.Detached,
+		DetachedAt:    c.DetachedAt,
+		Pinned:        c.Pinned,
+		UpdatedAt:     c.UpdatedAt,
+	})
+}
+
+func (s *Store) persistDeleteLocked(cardID string) error {
+	if s.path == "" {
+		return nil
+	}
+	return s.appendWALLocked(walRecord{
+		Op: "del",
+		ID: cardID,
+	})
+}
+
+func (s *Store) compactLocked() error {
 	if s.path == "" {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(s.cards, "", "  ")
-	if err != nil {
-		return err
+	if s.walFile != nil {
+		_ = s.walFile.Close()
+		s.walFile = nil
 	}
+
+	// Assemble compact JSON object directly from per-card cached byte slices.
+	est := 2
+	for id, c := range s.cards {
+		enc, ok := s.encoded[id]
+		if !ok || len(enc) == 0 {
+			b, err := json.Marshal(c)
+			if err != nil {
+				return err
+			}
+			enc = b
+			s.encoded[id] = enc
+		}
+		est += len(id) + len(enc) + 6
+	}
+	var buf bytes.Buffer
+	buf.Grow(est)
+	buf.WriteByte('{')
+	first := true
+	for id := range s.cards {
+		if !first {
+			buf.WriteByte(',')
+		}
+		first = false
+		keyBytes, _ := json.Marshal(id)
+		buf.Write(keyBytes)
+		buf.WriteByte(':')
+		buf.Write(s.encoded[id])
+	}
+	buf.WriteByte('}')
+
 	tmp := fmt.Sprintf("%s.%s.tmp", s.path, randHex(4))
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	_ = os.Remove(s.walPath())
+	s.walOps = 0
+	s.walBytes = 0
+	return nil
 }
 
 func randHex(n int) string {
@@ -549,15 +817,70 @@ func cloneMap(in map[string]any) map[string]any {
 	if len(in) == 0 {
 		return map[string]any{}
 	}
-	b, err := json.Marshal(in)
-	if err != nil {
-		return map[string]any{}
-	}
-	var out map[string]any
-	if err := json.Unmarshal(b, &out); err != nil || out == nil {
-		return map[string]any{}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = cloneValue(v)
 	}
 	return out
+}
+
+func cloneValue(v any) any {
+	switch val := v.(type) {
+	case nil, bool, float64, string, json.Number:
+		return val
+	case int:
+		return float64(val)
+	case int8:
+		return float64(val)
+	case int16:
+		return float64(val)
+	case int32:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case uint:
+		return float64(val)
+	case uint8:
+		return float64(val)
+	case uint16:
+		return float64(val)
+	case uint32:
+		return float64(val)
+	case uint64:
+		return float64(val)
+	case float32:
+		return float64(val)
+	case map[string]any:
+		return cloneMap(val)
+	case []any:
+		cp := make([]any, len(val))
+		for i, elem := range val {
+			cp[i] = cloneValue(elem)
+		}
+		return cp
+	case []string:
+		cp := make([]any, len(val))
+		for i, elem := range val {
+			cp[i] = elem
+		}
+		return cp
+	case []map[string]any:
+		cp := make([]any, len(val))
+		for i, elem := range val {
+			cp[i] = cloneMap(elem)
+		}
+		return cp
+	default:
+		b, err := json.Marshal(val)
+		if err != nil {
+			return val
+		}
+		var out any
+		if err := json.Unmarshal(b, &out); err != nil {
+			return val
+		}
+		return out
+	}
 }
 
 func cloneCard(c *Card) Card {

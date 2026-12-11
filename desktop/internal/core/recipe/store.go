@@ -145,6 +145,24 @@ func (s *Store) Catalog() []Recipe {
 	return out
 }
 
+// InstalledCount returns the count of currently installed recipes in O(N_recipes) with zero allocations.
+func (s *Store) InstalledCount() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	count := 0
+	for id := range s.catalog {
+		if s.state.Installed[id] {
+			count++
+		}
+	}
+	for id := range s.state.Custom {
+		if _, inCatalog := s.catalog[id]; !inCatalog && s.state.Installed[id] {
+			count++
+		}
+	}
+	return count
+}
+
 // Installed returns only currently installed recipes (served to all Coding Agents via MCP).
 func (s *Store) Installed() []Recipe {
 	all := s.Catalog()

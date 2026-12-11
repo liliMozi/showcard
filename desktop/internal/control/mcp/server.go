@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,11 +33,49 @@ type TimeoutCaller interface {
 	DoJSONTimeout(method, path string, reqBody any, timeout time.Duration) (status int, data map[string]any, err error)
 }
 
-func (s *Server) doJSONTimeout(method, path string, reqBody any, timeout time.Duration) (int, map[string]any, error) {
+// ContextCaller is optionally implemented by callers supporting context cancellation and per-request timeouts.
+type ContextCaller interface {
+	DoJSONContext(ctx context.Context, method, path string, reqBody any, timeout time.Duration) (status int, data map[string]any, err error)
+}
+
+func (s *Server) doJSONContext(ctx context.Context, method, path string, reqBody any, timeout time.Duration) (int, map[string]any, error) {
+	if cc, ok := s.caller.(ContextCaller); ok {
+		return cc.DoJSONContext(ctx, method, path, reqBody, timeout)
+	}
 	if tc, ok := s.caller.(TimeoutCaller); ok {
 		return tc.DoJSONTimeout(method, path, reqBody, timeout)
 	}
 	return s.caller.DoJSON(method, path, reqBody)
+}
+
+var (
+	staticPayloadOnce     sync.Once
+	cachedToolsListJSON   []byte
+	cachedResourceV2JSON  []byte
+	cachedResourceLegJSON []byte
+)
+
+func initStaticPayloads() {
+	staticPayloadOnce.Do(func() {
+		cachedToolsListJSON, _ = json.Marshal(map[string]any{"tools": toolDefinitions()})
+		shellHTML := shell.BuildMCPAppShellHTML()
+		cachedResourceV2JSON, _ = json.Marshal(map[string]any{
+			"contents": []map[string]any{{
+				"uri":      CardResourceURI,
+				"mimeType": CardMIMEType,
+				"text":     shellHTML,
+				"_meta":    map[string]any{"ui": map[string]any{"prefersBorder": false}},
+			}},
+		})
+		cachedResourceLegJSON, _ = json.Marshal(map[string]any{
+			"contents": []map[string]any{{
+				"uri":      LegacyCardResourceURI,
+				"mimeType": CardMIMEType,
+				"text":     shellHTML,
+				"_meta":    map[string]any{"ui": map[string]any{"prefersBorder": false}},
+			}},
+		})
+	})
 }
 
 // Server implements a pure-stdlib stdio JSON-RPC 2.0 MCP Apps server.
@@ -46,6 +86,9 @@ type Server struct {
 	mu         sync.RWMutex
 	caller     Caller
 	clientName string
+
+	inFlightMu sync.Mutex
+	inFlight   map[string]context.CancelFunc
 }
 
 func (s *Server) setClientName(name string) {
@@ -69,7 +112,55 @@ func (s *Server) effectiveSourceClient() string {
 
 // New creates a stdio MCP Apps server.
 func New(in io.Reader, out io.Writer, caller Caller) *Server {
-	return &Server{in: in, out: out, caller: caller}
+	initStaticPayloads()
+	return &Server{
+		in:       in,
+		out:      out,
+		caller:   caller,
+		inFlight: map[string]context.CancelFunc{},
+	}
+}
+
+func (s *Server) registerInFlight(id json.RawMessage, cancel context.CancelFunc) string {
+	if len(id) == 0 {
+		return ""
+	}
+	key := strings.TrimSpace(string(id))
+	if key == "" || key == "null" {
+		return ""
+	}
+	s.inFlightMu.Lock()
+	if s.inFlight == nil {
+		s.inFlight = map[string]context.CancelFunc{}
+	}
+	s.inFlight[key] = cancel
+	s.inFlightMu.Unlock()
+	return key
+}
+
+func (s *Server) unregisterInFlight(key string) {
+	if key == "" {
+		return
+	}
+	s.inFlightMu.Lock()
+	delete(s.inFlight, key)
+	s.inFlightMu.Unlock()
+}
+
+func (s *Server) cancelInFlight(id json.RawMessage) {
+	key := strings.TrimSpace(string(id))
+	if key == "" || key == "null" {
+		return
+	}
+	s.inFlightMu.Lock()
+	cancel, ok := s.inFlight[key]
+	if ok {
+		delete(s.inFlight, key)
+	}
+	s.inFlightMu.Unlock()
+	if ok && cancel != nil {
+		cancel()
+	}
 }
 
 type rpcRequest struct {
@@ -80,32 +171,79 @@ type rpcRequest struct {
 }
 
 // Serve reads newline-delimited JSON-RPC messages until EOF.
-// Non-initialize requests run concurrently so long-running tool calls (such as click_sequence)
-// never block inline MCP App card_action_poll / card_action_reply or concurrent agent queries.
+// Non-initialize requests run concurrently under a bounded semaphore with full context cancellation:
+// when stdin closes (EOF), all in-flight card_action_poll long-polls abort immediately while short
+// batch tool calls get a brief drain window before hard cancellation so piped callers never lose replies.
 func (s *Server) Serve() error {
+	initStaticPayloads()
+	srvCtx, srvCancel := context.WithCancel(context.Background())
+	pollCtx, pollCancel := context.WithCancel(srvCtx)
+	defer srvCancel()
+	defer pollCancel()
+
 	br := bufio.NewReaderSize(s.in, 256*1024)
+	sem := make(chan struct{}, 64)
 	var wg sync.WaitGroup
-	defer wg.Wait()
+
+	shutdown := func() {
+		// Abort all long-running card_action_poll calls immediately on EOF.
+		pollCancel()
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+			srvCancel()
+		case <-time.After(500 * time.Millisecond):
+			srvCancel()
+			select {
+			case <-done:
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+	}
+
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			trimmed := strings.TrimSpace(string(line))
-			if trimmed != "" {
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 {
 				var req rpcRequest
-				if jerr := json.Unmarshal([]byte(trimmed), &req); jerr != nil {
+				if jerr := json.Unmarshal(trimmed, &req); jerr != nil {
 					s.writeError(nil, -32700, "parse error: "+jerr.Error())
-				} else if req.Method == "initialize" {
-					s.handle(req)
+				} else if req.Method == "initialize" || req.Method == "notifications/cancelled" || req.Method == "notifications/initialized" {
+					s.handleContext(srvCtx, pollCtx, req)
 				} else {
+					sem <- struct{}{}
 					wg.Add(1)
 					go func(r rpcRequest) {
-						defer wg.Done()
-						s.handle(r)
+						defer func() {
+							if rec := recover(); rec != nil {
+								if len(r.ID) > 0 && string(r.ID) != "null" && srvCtx.Err() == nil {
+									s.writeResult(r.ID, map[string]any{
+										"isError": true,
+										"content": []map[string]any{{"type": "text", "text": fmt.Sprintf("internal error: %v", rec)}},
+									})
+								}
+							}
+							<-sem
+							wg.Done()
+						}()
+						reqCtx, reqCancel := context.WithCancel(srvCtx)
+						key := s.registerInFlight(r.ID, reqCancel)
+						defer func() {
+							s.unregisterInFlight(key)
+							reqCancel()
+						}()
+						s.handleContext(reqCtx, pollCtx, r)
 					}(req)
 				}
 			}
 		}
 		if err != nil {
+			shutdown()
 			if err == io.EOF {
 				return nil
 			}
@@ -124,6 +262,23 @@ func (s *Server) writeRaw(v any) {
 	_, _ = s.out.Write(append(b, '\n'))
 }
 
+func (s *Server) writePreMarshaledResult(id json.RawMessage, resultJSON []byte) {
+	var buf bytes.Buffer
+	buf.Grow(len(id) + len(resultJSON) + 32)
+	buf.WriteString(`{"jsonrpc":"2.0","id":`)
+	if len(id) > 0 {
+		buf.Write(bytes.TrimSpace(id))
+	} else {
+		buf.WriteString("null")
+	}
+	buf.WriteString(`,"result":`)
+	buf.Write(resultJSON)
+	buf.WriteString("}\n")
+	s.outMu.Lock()
+	_, _ = s.out.Write(buf.Bytes())
+	s.outMu.Unlock()
+}
+
 func (s *Server) writeResult(id json.RawMessage, result any) {
 	s.writeRaw(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -137,6 +292,10 @@ func (s *Server) writeError(id json.RawMessage, code int, msg string) {
 }
 
 func (s *Server) handle(req rpcRequest) {
+	s.handleContext(context.Background(), context.Background(), req)
+}
+
+func (s *Server) handleContext(ctx, pollCtx context.Context, req rpcRequest) {
 	isNotif := len(req.ID) == 0 || string(req.ID) == "null"
 
 	switch req.Method {
@@ -170,7 +329,16 @@ func (s *Server) handle(req rpcRequest) {
 			"instructions": "When presenting structured comparisons, reading digests, timelines, slide decks (PPT), or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first. For installed official Hana templates (castMode: 'state', e.g. hana-folio-comparison, hana-folio-overview, hana-folio-timeline, hana-folio-slides, hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note), call show_card({ title, recipeId, state }) directly without passing html. Cards minted by show_card stay private to this app until the user docks them onto the shared Infinity Chalkboard (无限黑板) via card_fork_to_board / 收到黑板. Call list_board_cards to inspect shared live cards on Infinity Chalkboard across agents. To operate any live card (e.g. play melodies/chords or multi-agent duets on hana-magic-piano, click buttons, type text), call card_action({ cardId, action: 'describe_elements', agentName }) then card_action({ cardId, action: 'click_sequence', agentName, startAtUnixMs, steps: [...] }) or click_element/type_text.",
 		})
 
-	case "notifications/initialized", "notifications/cancelled":
+	case "notifications/initialized":
+		return
+
+	case "notifications/cancelled":
+		var p struct {
+			RequestID json.RawMessage `json:"requestId"`
+		}
+		if json.Unmarshal(req.Params, &p) == nil && len(p.RequestID) > 0 {
+			s.cancelInFlight(p.RequestID)
+		}
 		return
 
 	case "ping":
@@ -179,7 +347,8 @@ func (s *Server) handle(req rpcRequest) {
 		}
 
 	case "tools/list":
-		s.writeResult(req.ID, map[string]any{"tools": toolDefinitions()})
+		initStaticPayloads()
+		s.writePreMarshaledResult(req.ID, cachedToolsListJSON)
 
 	case "resources/list":
 		s.writeResult(req.ID, map[string]any{
@@ -199,20 +368,15 @@ func (s *Server) handle(req rpcRequest) {
 			URI string `json:"uri"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
-		if p.URI != CardResourceURI && p.URI != LegacyCardResourceURI {
+		initStaticPayloads()
+		switch p.URI {
+		case CardResourceURI:
+			s.writePreMarshaledResult(req.ID, cachedResourceV2JSON)
+		case LegacyCardResourceURI:
+			s.writePreMarshaledResult(req.ID, cachedResourceLegJSON)
+		default:
 			s.writeError(req.ID, -32602, "unknown resource uri: "+p.URI)
-			return
 		}
-		s.writeResult(req.ID, map[string]any{
-			"contents": []map[string]any{
-				{
-					"uri":      p.URI,
-					"mimeType": CardMIMEType,
-					"text":     shell.BuildMCPAppShellHTML(),
-					"_meta":    map[string]any{"ui": map[string]any{"prefersBorder": false}},
-				},
-			},
-		})
 
 	case "tools/call":
 		var p struct {
@@ -223,7 +387,24 @@ func (s *Server) handle(req rpcRequest) {
 			s.writeError(req.ID, -32602, "invalid tool call params")
 			return
 		}
-		res, rpcCode, err := s.callTool(p.Name, p.Arguments)
+		callCtx := ctx
+		if p.Name == "card_action_poll" {
+			var stop context.CancelFunc
+			callCtx, stop = context.WithCancel(ctx)
+			defer stop()
+			go func() {
+				select {
+				case <-pollCtx.Done():
+					stop()
+				case <-callCtx.Done():
+				}
+			}()
+		}
+		res, rpcCode, err := s.callTool(callCtx, p.Name, p.Arguments)
+		if callCtx.Err() != nil {
+			// Request was cancelled (notifications/cancelled) or stdin closed (EOF): avoid writing stale/orphan frames.
+			return
+		}
 		if err != nil {
 			if rpcCode != 0 {
 				s.writeError(req.ID, rpcCode, err.Error())
@@ -244,13 +425,13 @@ func (s *Server) handle(req rpcRequest) {
 	}
 }
 
-func (s *Server) callTool(name string, args map[string]any) (map[string]any, int, error) {
+func (s *Server) callTool(ctx context.Context, name string, args map[string]any) (map[string]any, int, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
 	switch name {
 	case "list_recipes":
-		status, data, err := s.caller.DoJSON(http.MethodGet, "/api/recipes?installed=true", nil)
+		status, data, err := s.doJSONContext(ctx, http.MethodGet, "/api/recipes?installed=true", nil, 8*time.Second)
 		if err != nil || status >= 400 {
 			return nil, 0, fmt.Errorf("failed to list recipes: %v", err)
 		}
@@ -267,7 +448,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 		out.WriteString(shell.HouseStyleGuide)
 		sc := map[string]any{"houseStyle": shell.HouseStyleGuide}
 		if strings.TrimSpace(recipeID) != "" {
-			status, data, err := s.caller.DoJSON(http.MethodGet, "/api/recipes/"+url.PathEscape(recipeID), nil)
+			status, data, err := s.doJSONContext(ctx, http.MethodGet, "/api/recipes/"+url.PathEscape(recipeID), nil, 8*time.Second)
 			if err == nil && status == http.StatusOK {
 				if rec, ok := data["recipe"].(map[string]any); ok {
 					out.WriteString("\n\n## Recipe: ")
@@ -303,7 +484,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 				}
 			}
 		} else {
-			status, data, err := s.caller.DoJSON(http.MethodGet, "/api/recipes?installed=true", nil)
+			status, data, err := s.doJSONContext(ctx, http.MethodGet, "/api/recipes?installed=true", nil, 8*time.Second)
 			if err == nil && status == http.StatusOK {
 				compact := compactRecipeSummaries(data["recipes"])
 				if len(compact) > 0 {
@@ -321,7 +502,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 		}, 0, nil
 
 	case "list_board_cards":
-		status, data, err := s.caller.DoJSON(http.MethodGet, "/api/board/cards", nil)
+		status, data, err := s.doJSONContext(ctx, http.MethodGet, "/api/board/cards", nil, 8*time.Second)
 		if err != nil || status >= 400 {
 			return nil, 0, fmt.Errorf("failed to list board cards: %v", err)
 		}
@@ -344,7 +525,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 			"recipeId":         args["recipeId"],
 			"sourceClient":     src,
 		}
-		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards", payload)
+		status, data, err := s.doJSONContext(ctx, http.MethodPost, "/api/cards", payload, 8*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -384,11 +565,11 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 
 	case "update_card":
 		cardID, _ := args["cardId"].(string)
-		status, data, err := s.caller.DoJSON(http.MethodPut, "/api/cards/"+url.PathEscape(cardID), map[string]any{
+		status, data, err := s.doJSONContext(ctx, http.MethodPut, "/api/cards/"+url.PathEscape(cardID), map[string]any{
 			"title":        args["title"],
 			"html":         args["html"],
 			"callerClient": s.effectiveSourceClient(),
-		})
+		}, 8*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -425,7 +606,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 
 	case "card_hydrate":
 		cardID, _ := args["cardId"].(string)
-		status, data, err := s.caller.DoJSON(http.MethodGet, "/api/cards/"+url.PathEscape(cardID), nil)
+		status, data, err := s.doJSONContext(ctx, http.MethodGet, "/api/cards/"+url.PathEscape(cardID), nil, 8*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -443,12 +624,12 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 
 	case "card_state_set":
 		cardID, _ := args["cardId"].(string)
-		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/state", map[string]any{
+		status, data, err := s.doJSONContext(ctx, http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/state", map[string]any{
 			"key":     args["key"],
 			"value":   args["value"],
 			"state":   args["state"],
 			"replace": args["replace"],
-		})
+		}, 8*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -466,7 +647,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 
 	case "card_detach":
 		cardID, _ := args["cardId"].(string)
-		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/detach", map[string]any{})
+		status, data, err := s.doJSONContext(ctx, http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/detach", map[string]any{}, 8*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -484,7 +665,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 
 	case "card_fork_to_board", "card_pin_fork":
 		cardID, _ := args["cardId"].(string)
-		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/fork-to-board", map[string]any{})
+		status, data, err := s.doJSONContext(ctx, http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/fork-to-board", map[string]any{}, 8*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -524,7 +705,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 		if actName == "click_sequence" {
 			timeout = 155 * time.Second
 		}
-		status, data, err := s.doJSONTimeout(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/actions/dispatch", dispatchArgs, timeout)
+		status, data, err := s.doJSONContext(ctx, http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/actions/dispatch", dispatchArgs, timeout)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -548,14 +729,23 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 	case "card_action_poll":
 		cardID, _ := args["cardId"].(string)
 		clientID, _ := args["clientId"].(string)
-		waitMs := 2400
+		waitMs := 8000
 		if v, ok := args["waitMs"].(float64); ok && v > 0 {
 			waitMs = int(v)
+			if waitMs > 10000 {
+				waitMs = 10000
+			}
 		}
 		q := fmt.Sprintf("/api/cards/%s/actions/poll?clientId=%s&waitMs=%d", url.PathEscape(cardID), url.QueryEscape(clientID), waitMs)
-		status, data, err := s.doJSONTimeout(http.MethodGet, q, nil, 10*time.Second)
-		if err != nil {
-			return nil, 0, err
+		reqTimeout := time.Duration(waitMs+4000) * time.Millisecond
+		status, data, err := s.doJSONContext(ctx, http.MethodGet, q, nil, reqTimeout)
+		if err != nil || status >= 500 {
+			// Return a calm, non-error idle response during transient daemon handoff so hosts
+			// (such as Claude Desktop LocalMcpServerManager) never mark the MCP connection stale.
+			return map[string]any{
+				"content":           []map[string]any{{"type": "text", "text": "idle"}},
+				"structuredContent": map[string]any{"ok": true, "pending": false, "transient": true},
+			}, 0, nil
 		}
 		if status >= 400 {
 			return map[string]any{
@@ -571,7 +761,7 @@ func (s *Server) callTool(name string, args map[string]any) (map[string]any, int
 
 	case "card_action_reply":
 		cardID, _ := args["cardId"].(string)
-		status, data, err := s.caller.DoJSON(http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/actions/reply", args)
+		status, data, err := s.doJSONContext(ctx, http.MethodPost, "/api/cards/"+url.PathEscape(cardID)+"/actions/reply", args, 8*time.Second)
 		if err != nil {
 			return nil, 0, err
 		}

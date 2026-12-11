@@ -76,17 +76,19 @@ type Document struct {
 
 // Store persists the Chalkboard layout atomically to board.json.
 type Store struct {
-	mu           sync.RWMutex
-	path         string
-	doc          Document
-	needsSeed    bool
-	onChange     []func()
+	mu        sync.RWMutex
+	path      string
+	doc       Document
+	onBoard   map[string]struct{}
+	needsSeed bool
+	onChange  []func()
 }
 
 // Open loads board.json (auto-migrating v1/v2 to v3 multi-page) or initializes a default Home page.
 func Open(path string) (*Store, error) {
 	st := &Store{
 		path:      path,
+		onBoard:   map[string]struct{}{},
 		needsSeed: true,
 		doc: Document{
 			Version:         3,
@@ -103,7 +105,39 @@ func Open(path string) (*Store, error) {
 			st.doc = normalizeDoc(loaded)
 		}
 	}
+	st.rebuildOnBoardLocked()
 	return st, nil
+}
+
+func (s *Store) rebuildOnBoardLocked() {
+	next := make(map[string]struct{})
+	for _, p := range s.doc.Pages {
+		for _, id := range collectTreeCardIDs(p.Root) {
+			if id != "" {
+				next[id] = struct{}{}
+			}
+		}
+	}
+	s.onBoard = next
+}
+
+// HasCardOnPages reports in O(1) whether cardID is currently placed on any Chalkboard page.
+func (s *Store) HasCardOnPages(cardID string) bool {
+	s.mu.RLock()
+	_, ok := s.onBoard[cardID]
+	s.mu.RUnlock()
+	return ok
+}
+
+// OnBoardCardSet returns a shallow copy of all card IDs currently placed on any Chalkboard page.
+func (s *Store) OnBoardCardSet() map[string]bool {
+	s.mu.RLock()
+	out := make(map[string]bool, len(s.onBoard))
+	for id := range s.onBoard {
+		out[id] = true
+	}
+	s.mu.RUnlock()
+	return out
 }
 
 // OnChange registers a listener invoked after any layout mutation.
@@ -226,6 +260,7 @@ func (s *Store) Reconcile(liveCardIDs []string) Document {
 	}
 
 	if changed {
+		s.rebuildOnBoardLocked()
 		_ = s.persistLocked()
 	}
 	cp := cloneDoc(s.doc)
@@ -725,6 +760,7 @@ func (s *Store) removeFromCollectionLocked(cardID string) {
 }
 
 func (s *Store) persistLocked() error {
+	s.rebuildOnBoardLocked()
 	if s.path == "" {
 		return nil
 	}
@@ -735,15 +771,20 @@ func (s *Store) persistLocked() error {
 	out.LegacyOrder = nil
 	out.LegacyRoot = nil
 	out.LegacyShelf = nil
-	b, err := json.MarshalIndent(out, "", "  ")
+	b, err := json.Marshal(out)
 	if err != nil {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.%s.tmp", s.path, randHex(4))
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 func newSlotNode(cardID string) *LayoutNode {

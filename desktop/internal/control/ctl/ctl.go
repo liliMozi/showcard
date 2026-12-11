@@ -201,6 +201,7 @@ func runServe(dataDir, exePath string, stderr io.Writer) int {
 	defer srv.Close()
 
 	sig := make(chan os.Signal, 1)
+	signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
 	select {
 	case <-sig:

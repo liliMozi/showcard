@@ -188,6 +188,9 @@ func (s *Server) Close() error {
 	s.closed = true
 	s.mu.Unlock()
 
+	if s.opts.Cards != nil {
+		_ = s.opts.Cards.Close()
+	}
 	if data, err := os.ReadFile(s.infoPath); err == nil {
 		var info DaemonInfo
 		if json.Unmarshal(data, &info) == nil && info.PID == os.Getpid() {
@@ -231,8 +234,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"pid":              os.Getpid(),
 		"port":             s.port,
 		"mode":             s.opts.Mode,
-		"cardCount":        len(s.opts.Cards.List()),
-		"installedRecipes": len(s.opts.Recipes.Installed()),
+		"cardCount":        s.opts.Cards.Count(),
+		"installedRecipes": s.opts.Recipes.InstalledCount(),
 	})
 }
 
@@ -254,7 +257,7 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCards(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		list := s.opts.Cards.List()
+		list := s.opts.Cards.ListMeta()
 		out := make([]map[string]any, 0, len(list))
 		for _, c := range list {
 			out = append(out, map[string]any{
@@ -318,7 +321,10 @@ func (s *Server) handleCards(w http.ResponseWriter, r *http.Request) {
 		if req.PlaceOnBoard && s.opts.Board != nil {
 			_, _ = s.opts.Board.AddCardToPage("", c.ID)
 		}
-		vizPath := s.writeVisualizePreview(c)
+		vizPath := ""
+		if canon := card.CanonicalSourceAgent(c.SourceClient); canon == "" || canon == "codex" {
+			vizPath = s.writeVisualizePreview(c)
+		}
 		s.NotifyBoardChange()
 		writeJSON(w, http.StatusCreated, map[string]any{
 			"ok":            true,
@@ -871,24 +877,17 @@ func collectLayoutCardIDs(n *board.LayoutNode, seen map[string]bool, out *[]stri
 }
 
 func (s *Server) onBoardCardSet() map[string]bool {
-	onBoard := map[string]bool{}
 	if s.opts.Board == nil {
-		return onBoard
+		return map[string]bool{}
 	}
-	doc := s.opts.Board.Get()
-	for _, p := range doc.Pages {
-		var ids []string
-		seen := map[string]bool{}
-		collectLayoutCardIDs(p.Root, seen, &ids)
-		for _, cid := range ids {
-			onBoard[cid] = true
-		}
-	}
-	return onBoard
+	return s.opts.Board.OnBoardCardSet()
 }
 
 func (s *Server) isCardOnBoard(cardID string) bool {
-	return s.onBoardCardSet()[cardID]
+	if s.opts.Board == nil {
+		return false
+	}
+	return s.opts.Board.HasCardOnPages(cardID)
 }
 
 func (s *Server) checkOffBoardAccess(w http.ResponseWriter, r *http.Request, c card.Card, bodyCaller string) bool {

@@ -5,6 +5,7 @@ import (
 	"html"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // CardSnapshot carries the minimal card data needed to render a detached or exported Showcard.
@@ -319,8 +320,21 @@ func spliceCompleteDocument(raw, theme, sizing, extraHead string, state map[stri
 	return doc
 }
 
-// BuildMCPAppShellHTML returns the self-contained HTML served as ui://showcard/card.html.
+var (
+	mcpAppShellOnce   sync.Once
+	mcpAppShellCached string
+)
+
+// BuildMCPAppShellHTML returns the self-contained HTML served as ui://showcard/card-v2.html.
+// Cached via sync.Once to avoid rebuilding ~55 KiB of HTML on every resources/read call.
 func BuildMCPAppShellHTML() string {
+	mcpAppShellOnce.Do(func() {
+		mcpAppShellCached = buildMCPAppShellHTMLUncached()
+	})
+	return mcpAppShellCached
+}
+
+func buildMCPAppShellHTMLUncached() string {
 	return `<!DOCTYPE html>
 <html lang="zh-CN" data-card-sizing="content" data-theme="light">
 <head>
@@ -494,11 +508,19 @@ html[data-theme="dark"] .sc-fold-fade {
       document.documentElement.setAttribute('data-theme', ctx.theme);
     }
   }
+  let lastReportedHeight = 0;
+  let sizeRafPending = false;
   function reportSize() {
-    const rect = shellEl.getBoundingClientRect();
-    sendNotification('ui/notifications/size-changed', {
-      width: Math.ceil(rect.width + 4),
-      height: Math.ceil(rect.height + 16)
+    if (sizeRafPending) return;
+    sizeRafPending = true;
+    requestAnimationFrame(() => {
+      sizeRafPending = false;
+      const rect = shellEl.getBoundingClientRect();
+      const nextHeight = Math.ceil(rect.height + 16);
+      if (nextHeight > 0 && Math.abs(nextHeight - lastReportedHeight) >= 1) {
+        lastReportedHeight = nextHeight;
+        sendNotification('ui/notifications/size-changed', { height: nextHeight });
+      }
     });
   }
   function updateFoldState() {
@@ -578,19 +600,57 @@ html[data-theme="dark"] .sc-fold-fade {
   const runUiAction = window.__showcardCreateUiActionRunner(() => (mountEl.querySelector('.sc-author-root') || mountEl));
   const pollClientId = 'mcp-' + Math.random().toString(36).slice(2, 10);
   let actionPollStarted = false;
+  let destroyed = false;
+  let inViewport = true;
+  let hostBlocksWidgetRpc = false;
+  let activeUntil = 0;
+  let wakePollResolve = null;
+  let hydrating = false;
+  let lastHydrateAt = 0;
+
+  function wakePoll() {
+    if (wakePollResolve) {
+      const fn = wakePollResolve;
+      wakePollResolve = null;
+      fn();
+    }
+  }
+  function touchActivity(ms) {
+    const next = Date.now() + (ms || 90000);
+    if (next > activeUntil) activeUntil = next;
+    wakePoll();
+  }
+  function canPollNow() {
+    return !destroyed
+      && !hostBlocksWidgetRpc
+      && Boolean(currentCard && currentCard.cardId)
+      && document.visibilityState !== 'hidden'
+      && inViewport
+      && Date.now() < activeUntil;
+  }
+  function waitUntilActive() {
+    if (destroyed || canPollNow()) return Promise.resolve();
+    return new Promise((resolve) => {
+      wakePollResolve = resolve;
+    });
+  }
   async function pollActionsLoop() {
     if (actionPollStarted) return;
     actionPollStarted = true;
-    while (true) {
-      if (!currentCard || !currentCard.cardId || document.visibilityState === 'hidden') {
-        await new Promise((r) => setTimeout(r, 400));
+    let consecutiveFailures = 0;
+    while (!destroyed) {
+      if (!canPollNow()) {
+        await waitUntilActive();
         continue;
       }
       const cid = currentCard.cardId;
-      const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 2400 }, 10000);
+      const res = await callServerTool('card_action_poll', { cardId: cid, clientId: pollClientId, waitMs: 8000 }, 14000);
+      if (destroyed) break;
       if (res && res.ok && res.result && res.result.pending && res.result.request) {
+        consecutiveFailures = 0;
+        touchActivity(120000);
         const req = res.result.request;
-        // Run asynchronously so concurrent agents (e.g. four-hands piano duet) never block each other!
+        // Run asynchronously so concurrent agents (e.g. four-hands piano duet) never block each other.
         void Promise.resolve(runUiAction(req)).then((out) =>
           callServerTool('card_action_reply', Object.assign({ cardId: cid, requestId: req.requestId }, out), 8000)
         ).catch(() => {});
@@ -598,7 +658,17 @@ html[data-theme="dark"] .sc-fold-fade {
         continue;
       }
       if (!res || !res.ok) {
-        await new Promise((r) => setTimeout(r, 2500));
+        consecutiveFailures++;
+        if ((res && res.code === 'CARD_HOST_INVALID_RESPONSE') || consecutiveFailures >= 3) {
+          hostBlocksWidgetRpc = true;
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      consecutiveFailures = 0;
+      if (res.result && res.result.transient) {
+        await new Promise((r) => setTimeout(r, 1200));
       } else {
         await new Promise((r) => setTimeout(r, 40));
       }
@@ -676,20 +746,35 @@ html[data-theme="dark"] .sc-fold-fade {
     }
     bindDataPersist(contentWrap);
     requestAnimationFrame(updateFoldState);
-    if (currentCard && currentCard.cardId) { void pollActionsLoop(); }
+    if (currentCard && currentCard.cardId) {
+      touchActivity(90000);
+      void pollActionsLoop();
+    }
   }
-  async function hydrateFromDaemon() {
-    if (!currentCard || !currentCard.cardId) return;
-    const res = await callServerTool('card_hydrate', { cardId: currentCard.cardId });
-    if (res.ok && res.result && res.result.card) {
-      const card = res.result.card;
-      const revChanged = typeof card.stateRevision === 'number' && card.stateRevision > currentRevision;
-      currentState = card.state || currentState;
-      currentRevision = card.stateRevision || currentRevision;
-      updateDetachedUi(Boolean(card.detached));
-      if (!mountedCardId || revChanged) {
-        renderCard(Object.assign({}, card, { _forceRerender: !mountedCardId }));
+  async function hydrateFromDaemon(force) {
+    if (destroyed || hostBlocksWidgetRpc || hydrating || !currentCard || !currentCard.cardId) return;
+    const now = Date.now();
+    if (!force && now - lastHydrateAt < 3000) return;
+    hydrating = true;
+    lastHydrateAt = now;
+    try {
+      const res = await callServerTool('card_hydrate', { cardId: currentCard.cardId });
+      if (res && !res.ok && res.code === 'CARD_HOST_INVALID_RESPONSE') {
+        hostBlocksWidgetRpc = true;
+        return;
       }
+      if (res.ok && res.result && res.result.card) {
+        const card = res.result.card;
+        const revChanged = typeof card.stateRevision === 'number' && card.stateRevision > currentRevision;
+        currentState = card.state || currentState;
+        currentRevision = card.stateRevision || currentRevision;
+        updateDetachedUi(Boolean(card.detached));
+        if (!mountedCardId || revChanged) {
+          renderCard(Object.assign({}, card, { _forceRerender: !mountedCardId }));
+        }
+      }
+    } finally {
+      hydrating = false;
     }
   }
   foldBtn.addEventListener('click', () => { userExpanded = !userExpanded; updateFoldState(); });
@@ -732,6 +817,12 @@ html[data-theme="dark"] .sc-fold-fade {
       return;
     }
     if (msg.method === 'ping' && msg.id !== undefined) { postToParent({ jsonrpc: '2.0', id: msg.id, result: {} }); return; }
+    if (msg.method === 'ui/resource-teardown' || msg.method === 'ui/notifications/sandbox-resource-teardown') {
+      destroyed = true;
+      wakePoll();
+      if (msg.id !== undefined) { postToParent({ jsonrpc: '2.0', id: msg.id, result: {} }); }
+      return;
+    }
     if (msg.method === 'ui/notifications/host-context-changed') { applyTheme(msg.params); return; }
     if (msg.method === 'ui/notifications/tool-input') {
       const args = msg.params && msg.params.arguments;
@@ -742,18 +833,50 @@ html[data-theme="dark"] .sc-fold-fade {
     }
     if (msg.method === 'ui/notifications/tool-result') {
       const payload = (msg.params && msg.params.structuredContent) || msg.params;
-      if (payload && (payload.html || payload.cardId)) { renderCard(payload); hydrateFromDaemon(); }
+      if (payload && (payload.html || payload.cardId)) {
+        hostBlocksWidgetRpc = false;
+        renderCard(payload);
+        if (payload.html && typeof payload.stateRevision === 'number') {
+          lastHydrateAt = Date.now();
+        } else {
+          hydrateFromDaemon(true);
+        }
+      }
     }
   });
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hydrateFromDaemon(); });
-  window.addEventListener('focus', () => { hydrateFromDaemon(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      wakePoll();
+      hydrateFromDaemon(false);
+    }
+  });
+  window.addEventListener('focus', () => { touchActivity(90000); hydrateFromDaemon(false); });
+  window.addEventListener('pagehide', () => { destroyed = true; wakePoll(); });
+  shellEl.addEventListener('pointerdown', () => { hostBlocksWidgetRpc = false; touchActivity(90000); }, { passive: true });
+  shellEl.addEventListener('keydown', () => { touchActivity(90000); }, { passive: true });
+  shellEl.addEventListener('focusin', () => { touchActivity(90000); }, { passive: true });
   window.addEventListener('openai:set_globals', (ev) => {
     const g = ev && ev.detail && ev.detail.globals;
     if (g && g.theme) applyTheme({ theme: g.theme });
-    if (g && g.toolOutput && (g.toolOutput.html || g.toolOutput.cardId)) { renderCard(g.toolOutput); hydrateFromDaemon(); }
+    if (g && g.toolOutput && (g.toolOutput.html || g.toolOutput.cardId)) {
+      hostBlocksWidgetRpc = false;
+      renderCard(g.toolOutput);
+      if (g.toolOutput.html && typeof g.toolOutput.stateRevision === 'number') {
+        lastHydrateAt = Date.now();
+      } else {
+        hydrateFromDaemon(true);
+      }
+    }
   });
   installCardApi();
   if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(() => reportSize()).observe(shellEl); }
+  if (typeof IntersectionObserver !== 'undefined') {
+    new IntersectionObserver((entries) => {
+      const visible = entries.some((e) => e.isIntersecting);
+      inViewport = visible;
+      if (visible) wakePoll();
+    }, { threshold: 0.01 }).observe(shellEl);
+  }
   sendRequest('ui/initialize', {
     protocolVersion: '2026-01-26',
     appInfo: { name: 'showcard-desktop', version: '0.1.0' },
@@ -763,7 +886,14 @@ html[data-theme="dark"] .sc-fold-fade {
     if (res && res.hostCapabilities) hostCapabilities = res.hostCapabilities;
     sendNotification('ui/notifications/initialized', {});
     reportSize();
-    if (window.openai && window.openai.toolOutput) { renderCard(window.openai.toolOutput); hydrateFromDaemon(); }
+    if (window.openai && window.openai.toolOutput) {
+      renderCard(window.openai.toolOutput);
+      if (window.openai.toolOutput.html && typeof window.openai.toolOutput.stateRevision === 'number') {
+        lastHydrateAt = Date.now();
+      } else {
+        hydrateFromDaemon(true);
+      }
+    }
   });
 })();
 </script>

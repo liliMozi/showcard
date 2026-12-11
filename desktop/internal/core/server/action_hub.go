@@ -14,7 +14,7 @@ import (
 var ErrNoCardSurface = errors.New("no live card surface available for action")
 
 const (
-	pollClientTTL      = 10 * time.Second
+	pollClientTTL      = 25 * time.Second
 	maxPollClientQueue = 32
 )
 
@@ -225,8 +225,8 @@ func (h *ActionHub) Poll(ctx context.Context, cardID, clientID string, wait time
 	if wait < 100*time.Millisecond {
 		wait = 100 * time.Millisecond
 	}
-	if wait > 3*time.Second {
-		wait = 3 * time.Second
+	if wait > 10*time.Second {
+		wait = 10 * time.Second
 	}
 	clientID = strings.TrimSpace(clientID)
 	if clientID == "" {

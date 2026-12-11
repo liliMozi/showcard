@@ -25,6 +25,14 @@ func TestShellOutputs(t *testing.T) {
 	if strings.Contains(mcpHTML, "https://cdn.") {
 		t.Fatalf("MCP app shell must not depend on external CDN")
 	}
+	if strings.Contains(mcpHTML, "width: Math.ceil") {
+		t.Fatalf("MCP app shell must not report width in size-changed notifications (avoids host resize feedback loops)")
+	}
+	for _, must := range []string{"IntersectionObserver", "waitUntilActive", "ui/resource-teardown", "hostBlocksWidgetRpc"} {
+		if !strings.Contains(mcpHTML, must) {
+			t.Fatalf("MCP app shell missing stability guard %q", must)
+		}
+	}
 
 	snap := CardSnapshot{
 		ID:            "card-abc123",
