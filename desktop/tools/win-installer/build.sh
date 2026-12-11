@@ -4,14 +4,14 @@
 #   - Showcard-<version>-Windows-x64.zip (portable archive with icon-embedded Showcard.exe)
 #
 # Usage:
-#   cd desktop && sh tools/win-installer/build.sh [--version 0.1.0-beta] [--out dist]
+#   cd desktop && sh tools/win-installer/build.sh [--version 0.1.1-beta] [--out dist]
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DESKTOP_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
 REPO_ROOT="$(cd "$DESKTOP_DIR/.." && pwd)"
 
-VERSION="0.1.0-beta"
+VERSION="0.1.1-beta"
 OUT_DIR="$DESKTOP_DIR/dist"
 
 while [ "$#" -gt 0 ]; do
@@ -25,7 +25,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: sh tools/win-installer/build.sh [--version 0.1.0-beta] [--out dist]"
+      echo "Usage: sh tools/win-installer/build.sh [--version 0.1.1-beta] [--out dist]"
       exit 0
       ;;
     *)

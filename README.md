@@ -8,7 +8,7 @@
 
 *Move past scrolling walls of plain text: conjure refined interactive interfaces inside your agents, lift them onto your desk, and collaborate across agents on one live surface.*
 
-[中文](./README.zh.md) · [Download Desktop (`v0.1.0-beta`)](https://github.com/liliMozi/showcard/releases) · [Desktop Guide](./desktop/README.md) · [showcard.org](https://showcard.org) · [Specification 1.0](./spec/1.0.en.md)
+[中文](./README.zh.md) · [Download Desktop (`v0.1.1-beta`)](https://github.com/liliMozi/showcard/releases) · [Desktop Guide](./desktop/README.md) · [showcard.org](https://showcard.org) · [Specification 1.0](./spec/1.0.en.md)
 
 <p><sub>Spec: CC BY 4.0 · Code: Apache-2.0 · Cross-Agent MCP Apps Companion</sub></p>
 
@@ -66,15 +66,15 @@ Software does not end in a single chat box that swallows every task, nor in a hu
 
 ---
 
-## Download Showcard Desktop (`v0.1.0-beta`)
+## Download Showcard Desktop (`v0.1.1-beta`)
 
 Get the single-binary companion app from **[GitHub Releases](https://github.com/liliMozi/showcard/releases)** (built with Go and `mygo`, bundling the MCP Apps server, Infinity Chalkboard, Collection stacks, frameless detached windows, and 10 official recipes):
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `Showcard-0.1.0-beta-macOS-arm64.dmg` / `.zip` | Developer ID signed & Apple notarized |
-| **Windows (x64 Installer)** | `Showcard-0.1.0-beta-Setup-x64.exe` | Per-user graphical installer with tray autostart & uninstaller (unsigned) |
-| **Windows (x64 Portable)** | `Showcard-0.1.0-beta-Windows-x64.zip` | Extract and run `Showcard.exe` directly (unsigned) |
+| **macOS (Apple Silicon)** | `Showcard-0.1.1-beta-macOS-arm64.dmg` / `.zip` | Developer ID signed & Apple notarized |
+| **Windows (x64 Installer)** | `Showcard-0.1.1-beta-Setup-x64.exe` | Per-user graphical installer with tray autostart & uninstaller (unsigned) |
+| **Windows (x64 Portable)** | `Showcard-0.1.1-beta-Windows-x64.zip` | Extract and run `Showcard.exe` directly (unsigned) |
 
 ---
 

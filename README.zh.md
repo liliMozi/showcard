@@ -8,7 +8,7 @@
 
 *不再只啃滚动的纯文本——对话里即刻长出精致的活界面，一键留到桌面，再让不同的 Agent 一起操作同一张 UI。*
 
-[English](./README.md) · [下载桌面端 (`v0.1.0-beta`)](https://github.com/liliMozi/showcard/releases) · [桌面端说明](./desktop/README.md) · [showcard.org](https://showcard.org) · [规范 1.0](./spec/1.0.md)
+[English](./README.md) · [下载桌面端 (`v0.1.1-beta`)](https://github.com/liliMozi/showcard/releases) · [桌面端说明](./desktop/README.md) · [showcard.org](https://showcard.org) · [规范 1.0](./spec/1.0.md)
 
 <p><sub>规范：CC BY 4.0 · 代码：Apache-2.0 · 跨 Agent MCP Apps 伴侣应用</sub></p>
 
@@ -66,15 +66,15 @@ Claude Code 刚在黑板上搭出决策矩阵，Codex 就能走过来读取当�
 
 ---
 
-## 下载 Showcard Desktop（`v0.1.0-beta`）
+## 下载 Showcard Desktop（`v0.1.1-beta`）
 
 前往 **[GitHub Releases](https://github.com/liliMozi/showcard/releases)** 获取单文件轻量伴侣应用（Go + `mygo`，内置 MCP Apps 服务、无限黑板、收藏陈列、独立悬浮拆窗与 10 套官方配方）：
 
 | 平台 | 安装包 | 说明 |
 | --- | --- | --- |
-| **macOS (Apple Silicon)** | `Showcard-0.1.0-beta-macOS-arm64.dmg` / `.zip` | Developer ID 签名并通过 Apple 公证 |
-| **Windows (x64 安装版)** | `Showcard-0.1.0-beta-Setup-x64.exe` | 免管理员权限图形化安装器，支持托盘自启与保留数据卸载（未签名） |
-| **Windows (x64 便携版)** | `Showcard-0.1.0-beta-Windows-x64.zip` | 解压后直接运行 `Showcard.exe`（未签名） |
+| **macOS (Apple Silicon)** | `Showcard-0.1.1-beta-macOS-arm64.dmg` / `.zip` | Developer ID 签名并通过 Apple 公证 |
+| **Windows (x64 安装版)** | `Showcard-0.1.1-beta-Setup-x64.exe` | 免管理员权限图形化安装器，支持托盘自启与保留数据卸载（未签名） |
+| **Windows (x64 便携版)** | `Showcard-0.1.1-beta-Windows-x64.zip` | 解压后直接运行 `Showcard.exe`（未签名） |
 
 ---
 

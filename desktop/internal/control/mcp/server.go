@@ -324,7 +324,7 @@ func (s *Server) handleContext(ctx, pollCtx context.Context, req rpcRequest) {
 			},
 			"serverInfo": map[string]any{
 				"name":    "showcard",
-				"version": "0.1.0",
+				"version": "0.1.1",
 			},
 			"instructions": "When presenting structured comparisons, reading digests, timelines, slide decks (PPT), or interactive mini-tools as a visual card, call list_recipes or get_card_recipe first. For installed official Hana templates (castMode: 'state', e.g. hana-folio-comparison, hana-folio-overview, hana-folio-timeline, hana-folio-slides, hana-magic-todo, hana-magic-pomodoro, hana-magic-piano, hana-magic-note), call show_card({ title, recipeId, state }) directly without passing html. Cards minted by show_card stay private to this app until the user docks them onto the shared Infinity Chalkboard (无限黑板) via card_fork_to_board / 收到黑板. Call list_board_cards to inspect shared live cards on Infinity Chalkboard across agents. To operate any live card (e.g. play melodies/chords or multi-agent duets on hana-magic-piano, click buttons, type text), call card_action({ cardId, action: 'describe_elements', agentName }) then card_action({ cardId, action: 'click_sequence', agentName, startAtUnixMs, steps: [...] }) or click_element/type_text.",
 		})

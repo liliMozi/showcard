@@ -10,7 +10,7 @@ import (
 	"showcard-desktop/internal/control/mcp"
 )
 
-const appVersion = "0.1.0"
+const appVersion = "0.1.1-beta"
 
 // runControlCommand dispatches pure-stdlib CLI and MCP subcommands BEFORE any mygo call
 // so `showcard-desktop mcp` and `showcard-desktop ctl` never initialize GUI or Dock icons.

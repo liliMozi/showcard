@@ -879,7 +879,7 @@ html[data-theme="dark"] .sc-fold-fade {
   }
   sendRequest('ui/initialize', {
     protocolVersion: '2026-01-26',
-    appInfo: { name: 'showcard-desktop', version: '0.1.0' },
+    appInfo: { name: 'showcard-desktop', version: '0.1.1' },
     appCapabilities: {}
   }).then((res) => {
     if (res && res.hostContext) applyTheme(res.hostContext);
